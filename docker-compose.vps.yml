@@ -34,7 +34,7 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-nepatronix}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-nepatronix}
       DATABASE_URL_UNPOOLED: postgresql://${POSTGRES_USER:-nepatronix}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-nepatronix}
     ports:
-      - "127.0.0.1:4000:4000"
+      - "0.0.0.0:3031:4000"
     depends_on:
       postgres:
         condition: service_healthy
@@ -56,7 +56,7 @@ services:
     environment:
       NODE_ENV: production
     ports:
-      - "127.0.0.1:3000:3000"
+      - "0.0.0.0:3030:3000"
     depends_on:
       api:
         condition: service_healthy

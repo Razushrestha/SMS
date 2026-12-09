@@ -103,11 +103,11 @@ export class PlatformService implements OnModuleInit {
       });
       const nearQuota = isNearQuota({
         readers: usage.readers,
-        readerQuota: plan.readerQuota,
+        readerQuota: plan.readerQuota ?? 5,
         cards: usage.cards,
-        cardQuota: plan.cardQuota,
+        cardQuota: plan.cardQuota ?? 100,
         vehicles: usage.vehicles,
-        vehicleQuota: plan.vehicleQuota,
+        vehicleQuota: plan.vehicleQuota ?? 5,
         smsBalance: usage.smsBalance,
       });
       const archived = (plan.status ?? "trial") === "cancelled";

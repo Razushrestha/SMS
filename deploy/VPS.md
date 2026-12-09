@@ -30,7 +30,7 @@ ufw allow 443
 ufw enable
 ```
 
-Do not open 3000, 4000, or 5432.
+App ports: web **3030**, API **3031**. Do not expose 5432.
 
 ```bash
 adduser --system --group --home /var/www/nepatronix-sms nepatronix
@@ -93,7 +93,7 @@ docker compose -f docker-compose.vps.yml --env-file .env up --build -d
 docker compose -f docker-compose.vps.yml exec api sh -c "cd /app && npm run db:migrate"
 ```
 
-nginx still fronts `127.0.0.1:3000` and `127.0.0.1:4000`.
+nginx still fronts `127.0.0.1:3030` (web) and `127.0.0.1:3031` (API). Direct access: `http://VPS_IP:3030` and `http://VPS_IP:3031`.
 
 ## Checks
 
