@@ -8,6 +8,7 @@ User=nepatronix
 WorkingDirectory=/var/www/nepatronix-sms/apps/web
 EnvironmentFile=/var/www/nepatronix-sms/.env
 Environment=NODE_ENV=production
+Environment=API_PROXY_URL=http://127.0.0.1:3031
 ExecStart=/usr/bin/npx next start --hostname 0.0.0.0 --port 3030
 Restart=always
 RestartSec=5
