@@ -17,8 +17,18 @@ async function bootstrap() {
   app.useBodyParser("urlencoded", { extended: true, limit: "2mb" });
   app.setGlobalPrefix("api");
   app.use(cookieParser());
+  const origins = (process.env.WEB_ORIGIN ?? "http://localhost:3000")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
   app.enableCors({
-    origin: process.env.WEB_ORIGIN ?? "http://localhost:3000",
+    origin: (origin, callback) => {
+      if (!origin || origins.includes("*") || origins.includes(origin)) {
+        callback(null, true);
+        return;
+      }
+      callback(null, false);
+    },
     credentials: true,
   });
   const port = Number(process.env.API_PORT ?? 4000);

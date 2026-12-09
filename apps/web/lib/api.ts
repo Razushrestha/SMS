@@ -1,4 +1,10 @@
-export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+function publicApiUrl() {
+  const raw = process.env.NEXT_PUBLIC_API_URL?.trim();
+  if (!raw || raw === "same" || raw === "/") return "";
+  return raw.replace(/\/$/, "");
+}
+
+export const API_URL = publicApiUrl();
 
 export type SubscriptionSnapshot = {
   planName: string;
