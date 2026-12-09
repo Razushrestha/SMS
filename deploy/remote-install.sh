@@ -33,6 +33,9 @@ if [[ -d $APP/.git ]]; then
   git -C "$APP" reset --hard origin/main
 else
   mkdir -p "$APP"
+  if [[ -n "$(ls -A "$APP" 2>/dev/null || true)" ]]; then
+    find "$APP" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+  fi
   git clone "$REPO" "$APP"
 fi
 
