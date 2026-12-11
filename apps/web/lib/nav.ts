@@ -44,6 +44,8 @@ export const nav: NavItem[] = [
       { label: "All Students", href: "/admin/students" },
       { label: "Admission Form", href: "/admin/students/new" },
       { label: "Manage Families", href: "/admin/families" },
+      { label: "Active Families", href: "/admin/families/active" },
+      { label: "Inactive Families", href: "/admin/families/inactive" },
       { label: "Active / Inactive", href: "/admin/students/status" },
       { label: "Admission Letter", href: "/admin/students/letter" },
       { label: "Student ID Cards", href: "/admin/students/cards" },

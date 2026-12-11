@@ -83,6 +83,16 @@ export class SchoolController {
     return this.school.listFamilies(user.tenantId);
   }
 
+  @Get("families/records")
+  familyRecords(@CurrentUser() user: AuthUser, @Query() query: Record<string, string>) {
+    return this.school.familyRecords(user.tenantId, query);
+  }
+
+  @Get("families/:id")
+  family(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.school.getFamily(user.tenantId, id);
+  }
+
   @Post("families")
   createFamily(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
     return this.school.createFamily(user.tenantId, body);
@@ -91,6 +101,26 @@ export class SchoolController {
   @Patch("families/:id")
   updateFamily(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: Record<string, unknown>) {
     return this.school.updateFamily(user.tenantId, id, body);
+  }
+
+  @Post("families/:id/deactivate")
+  deactivateFamily(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: Record<string, unknown>) {
+    return this.school.deactivateFamily(user.tenantId, id, user, body);
+  }
+
+  @Post("families/:id/reactivate")
+  reactivateFamily(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.school.reactivateFamily(user.tenantId, id, user);
+  }
+
+  @Post("families/:id/students")
+  linkFamilyStudents(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: Record<string, unknown>) {
+    return this.school.linkFamilyStudents(user.tenantId, id, body);
+  }
+
+  @Delete("families/:id/students/:studentId")
+  unlinkFamilyStudent(@CurrentUser() user: AuthUser, @Param("id") id: string, @Param("studentId") studentId: string) {
+    return this.school.unlinkFamilyStudent(user.tenantId, id, studentId);
   }
 
   @Delete("families/:id")

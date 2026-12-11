@@ -65,9 +65,11 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     const raw = Array.isArray(data.message) ? data.message.join(", ") : data.message;
     const message =
-      !raw || raw === "Internal server error"
-        ? "The request could not be completed. Reload the page and try again."
-        : raw;
+      response.status === 404
+        ? "The school API was not reached from this page. Rebuild the web app with API_PROXY_URL pointing at the API, then reload."
+        : !raw || raw === "Internal server error"
+          ? "The request could not be completed. Reload the page and try again."
+          : raw;
     throw new Error(message);
   }
   return data as T;

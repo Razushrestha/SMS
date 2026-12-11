@@ -9,7 +9,7 @@ import { readPhoto } from "@/lib/photo";
 import { religions } from "@/lib/school";
 
 type ClassRow = { id: string; name: string };
-type Family = { id: string; name: string };
+type Family = { id: string; name: string; code?: string };
 type Student = Record<string, string | null> & { id?: string; registrationNo: string; classId: string; status?: string };
 type Settings = { hiddenFields: string[] };
 
@@ -292,7 +292,7 @@ export function StudentForm({ student }: { student?: Student }) {
             <Field label="Select family" hide={!shown("familyId")}>
               <select name="familyId" value={familyId} onChange={(event) => setFamilyId(event.target.value)}>
                 <option value="">Select</option>
-                {families.map((family) => <option key={family.id} value={family.id}>{family.name}</option>)}
+                {families.map((family) => <option key={family.id} value={family.id}>{family.code ? `${family.code} · ${family.name}` : family.name}</option>)}
               </select>
             </Field>
             <Field label="Disease if any?" hide={!shown("disease")}>

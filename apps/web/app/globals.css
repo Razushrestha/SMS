@@ -5471,6 +5471,55 @@ select {
 .pr-stat strong { display: block; font-size: 28px; line-height: 1; color: #241665; }
 .pr-stat span { color: #8b92a8; font-size: 13px; }
 
+.fam-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+.fam-stats .pr-stat { margin-bottom: 12px; }
+.fam-sub { color: #8b92a8; font-size: 12px; font-weight: 400; margin-top: 2px; }
+.fam-badge {
+  display: inline-flex;
+  text-transform: capitalize;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 12px;
+  font-weight: 700;
+}
+.fam-badge-active { background: #ecfdf3; color: #067647; }
+.fam-badge-inactive { background: #fff1f2; color: #c01048; }
+.fam-actions { white-space: nowrap; }
+.fam-actions button { margin-left: 6px; }
+.fam-table-wrap { overflow-x: auto; }
+.fam-loading { margin: 0 0 8px; color: #8b92a8; font-size: 13px; }
+.fam-form { width: min(720px, 100%) !important; }
+.fam-form h3 { margin: 16px 0 8px; font-size: 14px; color: #241665; }
+.fam-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.fam-link {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0 16px;
+}
+.fam-link select { flex: 1; min-width: 180px; }
+.af-field textarea {
+  width: 100%;
+  border: 1px solid #e6e8f2;
+  border-radius: 10px;
+  padding: 8px 10px;
+  font: inherit;
+}
+@media (max-width: 800px) {
+  .fam-grid { grid-template-columns: 1fr; }
+  .fam-actions { white-space: normal; }
+}
+
 .pr-filters {
   display: flex;
   flex-wrap: wrap;

@@ -12,7 +12,7 @@
     "start:web": "npm run start -w @nepatronix/web",
     "db:generate": "npm run generate -w @nepatronix/db",
     "db:migrate": "npm run migrate -w @nepatronix/db",
-    "test": "node --experimental-strip-types --test apps/api/src/common/schema-error.test.ts apps/web/lib/photo.test.ts",
+    "test": "node --experimental-strip-types --test apps/api/src/common/schema-error.test.ts apps/api/src/school/family-status.test.ts apps/web/lib/photo.test.ts",
     "seed": "node scripts/seed-lahan.mjs",
     "smoke": "node scripts/smoke.mjs"
   }

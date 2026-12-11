@@ -55,6 +55,13 @@ basic.status === 200 && Array.isArray(basic.data.rows) ? pass("print basic list"
 const promote = await request("/api/students/promote", {}, cookie);
 promote.status === 200 && Array.isArray(promote.data.rows) ? pass("promote list") : fail("promote list", JSON.stringify(promote.data));
 
+const familyRecords = await request("/api/families/records?view=all", {}, cookie);
+familyRecords.status === 200 && Array.isArray(familyRecords.data.rows) ? pass("family records") : fail("family records", JSON.stringify(familyRecords.data));
+const familyActive = await request("/api/families/records?view=active", {}, cookie);
+familyActive.status === 200 ? pass("active families") : fail("active families", JSON.stringify(familyActive.data));
+const familyInactive = await request("/api/families/records?view=inactive", {}, cookie);
+familyInactive.status === 200 ? pass("inactive families") : fail("inactive families", JSON.stringify(familyInactive.data));
+
 const student = await request("/api/auth/login", {
   method: "POST",
   body: JSON.stringify({ email: "asha1", password: "asha1" }),

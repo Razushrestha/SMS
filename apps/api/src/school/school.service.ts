@@ -14,6 +14,8 @@ import {
   employees,
   salaryPayments,
   families,
+  familyGuardians,
+  familyStatusEvents,
   feePayments,
   idCardPrints,
   idCardSettings,
@@ -38,6 +40,7 @@ import { hashPassword, verifyPassword } from "../auth/session";
 import { DB } from "../db/db.module";
 import { schemaUnavailable, tableReady } from "../common/schema-error";
 import { barcodeDataUrl } from "./barcode";
+import { familyEffectiveStatus, familyMatchesView, familySearchHay, type FamilyListView, type FamilyManualStatus } from "./family-status";
 
 const STAFF_ROLES = ["principal", "management_staff", "teacher", "accountant", "store_manager", "other"] as const;
 
@@ -389,28 +392,194 @@ export class SchoolService {
   }
 
   listFamilies(tenantId: string) {
-    return this.db.select().from(families).where(eq(families.tenantId, tenantId)).orderBy(families.name);
+    return this.db
+      .select({
+        id: families.id,
+        code: families.code,
+        name: families.name,
+        phone: families.phone,
+        guardianName: families.guardianName,
+        status: families.status,
+      })
+      .from(families)
+      .where(eq(families.tenantId, tenantId))
+      .orderBy(families.name);
+  }
+
+  async familyRecords(tenantId: string, query: Record<string, unknown> = {}) {
+    const view = this.familyView(query.view);
+    const pageSize = [10, 25, 50, 100].includes(Number(query.pageSize)) ? Number(query.pageSize) : 25;
+    const page = Math.max(1, Number(query.page) || 1);
+    const needle = typeof query.q === "string" ? query.q.trim().toLowerCase() : "";
+    const summaries = await this.familySummaries(tenantId);
+    const filtered = summaries.filter((row) => {
+      if (!familyMatchesView(row.effectiveStatus, view)) return false;
+      if (!needle) return true;
+      return familySearchHay([
+        row.code,
+        row.name,
+        row.guardianName,
+        row.phone,
+        row.fatherName,
+        row.motherName,
+        ...row.guardians.map((guardian) => `${guardian.name} ${guardian.phone ?? ""}`),
+        ...row.students.map((student) => `${student.name} ${student.registrationNo}`),
+      ]).includes(needle);
+    });
+    const start = (page - 1) * pageSize;
+    return {
+      view,
+      page,
+      pageSize,
+      total: filtered.length,
+      counts: {
+        all: summaries.length,
+        active: summaries.filter((row) => row.effectiveStatus === "active").length,
+        inactive: summaries.filter((row) => row.effectiveStatus === "inactive").length,
+        linkedStudents: summaries.reduce((sum, row) => sum + row.linkedCount, 0),
+      },
+      rows: filtered.slice(start, start + pageSize),
+    };
+  }
+
+  async getFamily(tenantId: string, id: string) {
+    const summaries = await this.familySummaries(tenantId);
+    const family = summaries.find((row) => row.id === id);
+    if (!family) throw new NotFoundException("Family not found");
+    const history = tableReady(familyStatusEvents)
+      ? await this.db
+          .select({
+            id: familyStatusEvents.id,
+            action: familyStatusEvents.action,
+            reason: familyStatusEvents.reason,
+            actorName: familyStatusEvents.actorName,
+            createdAt: familyStatusEvents.createdAt,
+          })
+          .from(familyStatusEvents)
+          .where(and(eq(familyStatusEvents.tenantId, tenantId), eq(familyStatusEvents.familyId, id)))
+          .orderBy(desc(familyStatusEvents.createdAt))
+      : [];
+    const unlinked = await this.db
+      .select({
+        id: students.id,
+        registrationNo: students.registrationNo,
+        name: students.name,
+        className: classes.name,
+        status: students.status,
+        familyId: students.familyId,
+      })
+      .from(students)
+      .innerJoin(classes, eq(classes.id, students.classId))
+      .where(eq(students.tenantId, tenantId))
+      .orderBy(students.name);
+    return {
+      ...family,
+      history,
+      linkableStudents: unlinked.filter((row) => row.familyId !== id),
+    };
   }
 
   async createFamily(tenantId: string, body: Record<string, unknown>) {
-    const [row] = await this.db
-      .insert(families)
-      .values({ tenantId, name: required(body.name, "Family name"), phone: optional(body.phone) })
-      .returning();
-    return row;
+    const values = await this.familyValues(tenantId, body);
+    const [row] = await this.db.insert(families).values(values).returning();
+    await this.replaceGuardians(tenantId, row.id, body, values);
+    return this.getFamily(tenantId, row.id);
   }
 
   async updateFamily(tenantId: string, id: string, body: Record<string, unknown>) {
-    const [row] = await this.db
+    await this.requireFamily(tenantId, id);
+    const patch = this.familyPatch(body);
+    if (Object.keys(patch).length) {
+      const [row] = await this.db
+        .update(families)
+        .set({ ...patch, updatedAt: new Date() })
+        .where(and(eq(families.id, id), eq(families.tenantId, tenantId)))
+        .returning();
+      if (!row) throw new NotFoundException("Family not found");
+    }
+    if (body.guardians !== undefined || body.fatherName !== undefined || body.motherName !== undefined || body.guardianName !== undefined) {
+      const current = await this.requireFamilyRow(tenantId, id);
+      await this.replaceGuardians(tenantId, id, body, current);
+    }
+    return this.getFamily(tenantId, id);
+  }
+
+  async deactivateFamily(tenantId: string, id: string, actor: AuthUser, body: Record<string, unknown>) {
+    const family = await this.requireFamilyRow(tenantId, id);
+    const reason = required(body.reason, "Deactivation reason");
+    if (family.status === "inactive") throw new BadRequestException("This family is already deactivated");
+    await this.db
       .update(families)
-      .set({ name: required(body.name, "Family name"), phone: optional(body.phone) })
-      .where(and(eq(families.id, id), eq(families.tenantId, tenantId)))
-      .returning();
-    if (!row) throw new NotFoundException("Family not found");
-    return row;
+      .set({
+        status: "inactive",
+        deactivatedAt: new Date(),
+        deactivateReason: reason,
+        deactivatedBy: actor.id,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(families.id, id), eq(families.tenantId, tenantId)));
+    await this.recordFamilyStatus(tenantId, id, "deactivated", reason, actor);
+    return this.getFamily(tenantId, id);
+  }
+
+  async reactivateFamily(tenantId: string, id: string, actor: AuthUser) {
+    const family = await this.requireFamilyRow(tenantId, id);
+    if (family.status !== "inactive") throw new BadRequestException("This family is not manually deactivated");
+    await this.db
+      .update(families)
+      .set({
+        status: "active",
+        deactivatedAt: null,
+        deactivateReason: null,
+        deactivatedBy: null,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(families.id, id), eq(families.tenantId, tenantId)));
+    await this.recordFamilyStatus(tenantId, id, "reactivated", null, actor);
+    return this.getFamily(tenantId, id);
+  }
+
+  async linkFamilyStudents(tenantId: string, id: string, body: Record<string, unknown>) {
+    await this.requireFamily(tenantId, id);
+    const ids = Array.isArray(body.studentIds)
+      ? body.studentIds.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+      : typeof body.studentId === "string" && body.studentId.trim()
+        ? [body.studentId.trim()]
+        : [];
+    if (!ids.length) throw new BadRequestException("Select at least one student to link");
+    for (const studentId of ids) {
+      const [student] = await this.db
+        .select({ id: students.id, status: students.status })
+        .from(students)
+        .where(and(eq(students.id, studentId), eq(students.tenantId, tenantId)))
+        .limit(1);
+      if (!student) throw new NotFoundException("Student not found");
+      await this.db.update(students).set({ familyId: id }).where(and(eq(students.id, studentId), eq(students.tenantId, tenantId)));
+    }
+    return this.getFamily(tenantId, id);
+  }
+
+  async unlinkFamilyStudent(tenantId: string, id: string, studentId: string) {
+    await this.requireFamily(tenantId, id);
+    const [student] = await this.db
+      .select({ id: students.id, familyId: students.familyId, status: students.status })
+      .from(students)
+      .where(and(eq(students.id, studentId), eq(students.tenantId, tenantId)))
+      .limit(1);
+    if (!student) throw new NotFoundException("Student not found");
+    if (student.familyId !== id) throw new BadRequestException("That student is not linked to this family");
+    await this.db.update(students).set({ familyId: null }).where(and(eq(students.id, studentId), eq(students.tenantId, tenantId)));
+    return this.getFamily(tenantId, id);
   }
 
   async deleteFamily(tenantId: string, id: string) {
+    const [linked] = await this.db
+      .select({ total: count() })
+      .from(students)
+      .where(and(eq(students.tenantId, tenantId), eq(students.familyId, id)));
+    if (Number(linked?.total ?? 0) > 0) {
+      throw new BadRequestException("Unlink or keep students on record and deactivate the family instead of deleting it.");
+    }
     const result = await this.db
       .delete(families)
       .where(and(eq(families.id, id), eq(families.tenantId, tenantId)))
@@ -1405,13 +1574,178 @@ export class SchoolService {
     if (!row) throw new BadRequestException("Add a class before admitting a student");
   }
 
+  private familyView(value: unknown): FamilyListView {
+    return value === "active" || value === "inactive" ? value : "all";
+  }
+
+  private async familySummaries(tenantId: string) {
+    const familyRows = await this.db.select().from(families).where(eq(families.tenantId, tenantId)).orderBy(asc(families.name));
+    const studentRows = await this.db
+      .select({
+        id: students.id,
+        registrationNo: students.registrationNo,
+        name: students.name,
+        className: classes.name,
+        status: students.status,
+        familyId: students.familyId,
+      })
+      .from(students)
+      .innerJoin(classes, eq(classes.id, students.classId))
+      .where(eq(students.tenantId, tenantId));
+    const guardianRows = tableReady(familyGuardians)
+      ? await this.db.select().from(familyGuardians).where(eq(familyGuardians.tenantId, tenantId))
+      : [];
+    return familyRows.map((family) => {
+      const linked = studentRows.filter((row) => row.familyId === family.id);
+      const enrolledActive = linked.filter((row) => row.status === "active").length;
+      const manual: FamilyManualStatus = family.status === "inactive" ? "inactive" : "active";
+      const guardians = guardianRows
+        .filter((row) => row.familyId === family.id)
+        .map((row) => ({
+          id: row.id,
+          name: row.name,
+          phone: row.phone,
+          relation: row.relation,
+          isPrimary: row.isPrimary,
+        }));
+      const guardianName =
+        family.guardianName ||
+        guardians.find((row) => row.isPrimary)?.name ||
+        family.fatherName ||
+        family.motherName ||
+        null;
+      return {
+        id: family.id,
+        code: family.code,
+        name: family.name,
+        phone: family.phone,
+        guardianName,
+        address: family.address,
+        fatherName: family.fatherName,
+        fatherPhone: family.fatherPhone,
+        motherName: family.motherName,
+        motherPhone: family.motherPhone,
+        manualStatus: manual,
+        effectiveStatus: familyEffectiveStatus(manual, enrolledActive),
+        deactivatedAt: family.deactivatedAt,
+        deactivateReason: family.deactivateReason,
+        linkedCount: linked.length,
+        enrolledActiveCount: enrolledActive,
+        students: linked,
+        guardians,
+      };
+    });
+  }
+
+  private async nextFamilyCode(tenantId: string) {
+    const rows = await this.db.select({ code: families.code }).from(families).where(eq(families.tenantId, tenantId));
+    let max = 0;
+    for (const row of rows) {
+      const match = /^FAM-(\d+)$/i.exec(row.code ?? "");
+      if (match) max = Math.max(max, Number(match[1]));
+    }
+    return `FAM-${String(max + 1).padStart(4, "0")}`;
+  }
+
+  private async familyValues(tenantId: string, body: Record<string, unknown>) {
+    return {
+      tenantId,
+      code: await this.nextFamilyCode(tenantId),
+      name: required(body.name, "Family name"),
+      phone: optional(body.phone) ?? optional(body.guardianPhone),
+      guardianName: optional(body.guardianName),
+      address: optional(body.address),
+      fatherName: optional(body.fatherName),
+      fatherPhone: optional(body.fatherPhone),
+      motherName: optional(body.motherName),
+      motherPhone: optional(body.motherPhone),
+      status: "active" as const,
+    };
+  }
+
+  private familyPatch(body: Record<string, unknown>) {
+    const patch: {
+      name?: string;
+      phone?: string | null;
+      guardianName?: string | null;
+      address?: string | null;
+      fatherName?: string | null;
+      fatherPhone?: string | null;
+      motherName?: string | null;
+      motherPhone?: string | null;
+    } = {};
+    if (body.name !== undefined) patch.name = required(body.name, "Family name");
+    if (body.phone !== undefined || body.guardianPhone !== undefined) patch.phone = optional(body.phone ?? body.guardianPhone);
+    if (body.guardianName !== undefined) patch.guardianName = optional(body.guardianName);
+    if (body.address !== undefined) patch.address = optional(body.address);
+    if (body.fatherName !== undefined) patch.fatherName = optional(body.fatherName);
+    if (body.fatherPhone !== undefined) patch.fatherPhone = optional(body.fatherPhone);
+    if (body.motherName !== undefined) patch.motherName = optional(body.motherName);
+    if (body.motherPhone !== undefined) patch.motherPhone = optional(body.motherPhone);
+    return patch;
+  }
+
+  private guardiansFromBody(
+    body: Record<string, unknown>,
+    family: { guardianName: string | null; phone: string | null; fatherName: string | null; fatherPhone: string | null; motherName: string | null; motherPhone: string | null },
+  ) {
+    const rows: Array<{ name: string; phone: string | null; relation: string; isPrimary: boolean }> = [];
+    const push = (name: string | null, phone: string | null, relation: string, isPrimary: boolean) => {
+      if (!name) return;
+      if (rows.some((row) => row.name.toLowerCase() === name.toLowerCase() && row.relation === relation)) return;
+      rows.push({ name, phone, relation, isPrimary: rows.length === 0 ? true : isPrimary });
+    };
+    const guardianName = optional(body.guardianName) ?? family.guardianName;
+    const phone = optional(body.phone) ?? optional(body.guardianPhone) ?? family.phone;
+    push(guardianName, phone, "guardian", true);
+    push(optional(body.fatherName) ?? family.fatherName, optional(body.fatherPhone) ?? family.fatherPhone, "father", rows.length === 0);
+    push(optional(body.motherName) ?? family.motherName, optional(body.motherPhone) ?? family.motherPhone, "mother", rows.length === 0);
+    const extra = Array.isArray(body.guardians) ? body.guardians : [];
+    for (const item of extra) {
+      if (!item || typeof item !== "object") continue;
+      const row = item as Record<string, unknown>;
+      const name = optional(row.name);
+      if (!name) continue;
+      const relation = optional(row.relation) || "guardian";
+      push(name, optional(row.phone), relation, row.isPrimary === true);
+    }
+    if (rows.length && !rows.some((row) => row.isPrimary)) rows[0].isPrimary = true;
+    return rows;
+  }
+
+  private async replaceGuardians(
+    tenantId: string,
+    familyId: string,
+    body: Record<string, unknown>,
+    family: { guardianName: string | null; phone: string | null; fatherName: string | null; fatherPhone: string | null; motherName: string | null; motherPhone: string | null },
+  ) {
+    if (!tableReady(familyGuardians)) return;
+    const rows = this.guardiansFromBody(body, family);
+    await this.db.delete(familyGuardians).where(and(eq(familyGuardians.tenantId, tenantId), eq(familyGuardians.familyId, familyId)));
+    if (!rows.length) return;
+    await this.db.insert(familyGuardians).values(rows.map((row) => ({ tenantId, familyId, ...row })));
+  }
+
+  private async recordFamilyStatus(tenantId: string, familyId: string, action: string, reason: string | null, actor: AuthUser) {
+    if (!tableReady(familyStatusEvents)) return;
+    await this.db.insert(familyStatusEvents).values({
+      tenantId,
+      familyId,
+      action,
+      reason,
+      actorId: actor.id,
+      actorName: actor.name,
+    });
+  }
+
+  private async requireFamilyRow(tenantId: string, id: string) {
+    const [row] = await this.db.select().from(families).where(and(eq(families.id, id), eq(families.tenantId, tenantId))).limit(1);
+    if (!row) throw new NotFoundException("Family not found");
+    return row;
+  }
+
   private async requireFamily(tenantId: string, id: string) {
-    const [row] = await this.db
-      .select({ id: families.id })
-      .from(families)
-      .where(and(eq(families.id, id), eq(families.tenantId, tenantId)))
-      .limit(1);
-    if (!row) throw new BadRequestException("Family not found");
+    await this.requireFamilyRow(tenantId, id);
   }
 
   private rethrowUnique(error: unknown, message: string): never {
