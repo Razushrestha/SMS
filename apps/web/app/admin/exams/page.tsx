@@ -2,13 +2,18 @@
 
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
-import { Field, control } from "@/components/auth-card";
 import { ChildPicker } from "@/components/child-picker";
 import { PageChrome, StudentPanelHead } from "@/components/page-chrome";
 import { api, type Institute } from "@/lib/api";
 import { usePortalStudent } from "@/lib/portal-student";
 
-type Exam = { id: string; name: string; startDate: string; endDate: string; status: string };
+type Exam = { id: string; name: string; startDate: string; endDate: string; status: string; subjectCount?: number };
+
+function formatExamDate(value: string) {
+  const date = new Date(`${value}T00:00:00Z`);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" }).format(date);
+}
 type OwnExam = { examName: string; percent: number | null; grade: string | null; status: string | null; sentence: string | null; empty?: boolean };
 
 export default function ExamsPage() {
@@ -17,6 +22,7 @@ export default function ExamsPage() {
   const [own, setOwn] = useState<OwnExam[]>([]);
   const [institute, setInstitute] = useState<Institute | null>(null);
   const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
 
   async function load() {
     setRows(await api<Exam[]>("/learning/exams"));
@@ -47,16 +53,25 @@ export default function ExamsPage() {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
+    const startDate = String(data.get("startDate") ?? "");
+    const endDate = String(data.get("endDate") ?? "");
     setError("");
+    if (startDate && endDate && startDate > endDate) {
+      setError("The start date is after the end date");
+      return;
+    }
+    setPending(true);
     try {
       await api("/learning/exams", {
         method: "POST",
-        body: JSON.stringify({ name: data.get("name"), startDate: data.get("startDate"), endDate: data.get("endDate") }),
+        body: JSON.stringify({ name: data.get("name"), startDate, endDate }),
       });
       form.reset();
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not create the exam");
+    } finally {
+      setPending(false);
     }
   }
 
@@ -122,8 +137,8 @@ export default function ExamsPage() {
 
   return (
     <PageChrome
-      icon="fa-light fa-pen-to-square"
-      crumbs={[{ label: "Exams", href: "/admin/exams" }, { label: "Date Sheet" }]}
+      icon="fa-light fa-clipboard-list"
+      crumbs={[{ label: "Exams", href: "/admin/exams" }, { label: "Create New Exam" }]}
       actions={
         <div className="flex flex-wrap gap-2 print:hidden">
           <Link className="esk-btn-ghost" href="/admin/tests">Class Tests</Link>
@@ -133,47 +148,58 @@ export default function ExamsPage() {
         </div>
       }
     >
-      <div className="grid gap-4 lg:grid-cols-[320px_1fr] print:hidden">
-        <form className="esk-panel" onSubmit={onSubmit}>
-          <h2>New exam</h2>
-          <div className="mt-3">
-            <Field label="Exam name"><input className={control} name="name" required /></Field>
-            <Field label="Start date"><input className={control} name="startDate" type="date" required /></Field>
-            <Field label="End date"><input className={control} name="endDate" type="date" required /></Field>
-            {error ? <p className="mb-3 text-sm text-red-600">{error}</p> : null}
-            <button className="esk-btn-primary" type="submit"><i className="fa-light fa-plus" /> Publish exam</button>
-          </div>
+      <div className="xm-grid print:hidden">
+        <form className="xm-card" onSubmit={onSubmit}>
+          <header className="xm-head">
+            <span>1</span>
+            <h1>Add New Exam</h1>
+          </header>
+          <label className="xm-field">
+            <span>Examination name</span>
+            <input name="name" required maxLength={120} placeholder="e.g. First Term Exams 2026" />
+          </label>
+          <label className="xm-field">
+            <span>Start date</span>
+            <input name="startDate" type="date" required />
+          </label>
+          <label className="xm-field">
+            <span>End date</span>
+            <input name="endDate" type="date" required />
+          </label>
+          {error ? <p className="xm-error">{error}</p> : null}
+          <button className="xm-save" disabled={pending} type="submit">
+            <i className="fa-light fa-floppy-disk" /> {pending ? "Saving…" : "Save Exam"}
+          </button>
         </form>
-        {rows.length === 0 ? (
-          <div className="esk-empty">
-            <div><i className="fa-light fa-pen-to-square" /></div>
-            <h5>No Exams Yet</h5>
-            <p>Publish an exam to build the date sheet.</p>
-          </div>
-        ) : (
-          <div className="esk-panel overflow-x-auto">
-            <table className="esk-table">
-              <thead>
-                <tr>
-                  <th>Exam</th>
-                  <th>Dates</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((exam) => (
-                  <tr key={exam.id}>
-                    <td>
-                      <Link className="font-semibold text-[var(--esk-purple)]" href={`/admin/exams/${exam.id}`}>{exam.name}</Link>
-                    </td>
-                    <td>{exam.startDate} to {exam.endDate}</td>
-                    <td className="capitalize">{exam.status}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+
+        <section className="xm-card xm-list">
+          <header className="xm-head">
+            <span>2</span>
+            <h1>Existing Exams</h1>
+          </header>
+          {rows.length === 0 ? (
+            <div className="xm-empty">
+              <i className="fa-light fa-clipboard-list" />
+              <h5>No Exams Yet</h5>
+              <p>Exams you create will appear here.</p>
+            </div>
+          ) : (
+            <ul className="xm-rows">
+              {rows.map((exam) => (
+                <li key={exam.id}>
+                  <div>
+                    <Link href={`/admin/exams/${exam.id}`}>{exam.name}</Link>
+                    <p>
+                      {formatExamDate(exam.startDate)} – {formatExamDate(exam.endDate)}
+                      {typeof exam.subjectCount === "number" ? ` · ${exam.subjectCount} subject${exam.subjectCount === 1 ? "" : "s"}` : ""}
+                    </p>
+                  </div>
+                  <em className="capitalize">{exam.status}</em>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
       </div>
 
       {rows.length ? (

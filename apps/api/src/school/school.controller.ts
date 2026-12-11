@@ -103,6 +103,16 @@ export class SchoolController {
     return this.school.studentMeta(user.tenantId);
   }
 
+  @Patch("students/admission/settings")
+  saveAdmissionSettings(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.school.saveAdmissionSettings(user.tenantId, body);
+  }
+
+  @Post("students/import")
+  importStudents(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.school.importStudents(user.tenantId, body);
+  }
+
   @Get("students/me")
   meStudent(@CurrentUser() user: AuthUser) {
     return this.school.meStudent(user);
@@ -128,6 +138,16 @@ export class SchoolController {
     return this.school.basicList(user.tenantId);
   }
 
+  @Patch("students/basic/settings")
+  saveStudentListSettings(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.school.saveListSettings(user.tenantId, body);
+  }
+
+  @Post("students/basic/print")
+  logStudentListPrint(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.school.logListPrint(user.tenantId, user.id, body);
+  }
+
   @Get("students/contacts")
   contactReport(@CurrentUser() user: AuthUser) {
     return this.school.contactReport(user.tenantId);
@@ -138,14 +158,44 @@ export class SchoolController {
     return this.school.infoReport(user.tenantId);
   }
 
+  @Get("students/logins")
+  studentLogins(@CurrentUser() user: AuthUser) {
+    return this.school.listStudentLogins(user.tenantId);
+  }
+
+  @Patch("students/logins/settings")
+  saveStudentLoginSettings(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.school.saveLoginSettings(user.tenantId, body);
+  }
+
+  @Get("students/id-cards")
+  studentIdCards(@CurrentUser() user: AuthUser) {
+    return this.school.studentIdCards(user.tenantId);
+  }
+
+  @Patch("students/id-cards/settings")
+  saveStudentIdCardSettings(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.school.saveIdCardSettings(user.tenantId, "student", body);
+  }
+
+  @Post("students/id-cards/print")
+  logStudentIdCardPrint(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.school.logIdCardPrint(user.tenantId, user.id, "student", body);
+  }
+
   @Get("students/promote")
   promotionList(@CurrentUser() user: AuthUser) {
     return this.school.promotionList(user.tenantId);
   }
 
+  @Patch("students/promote/settings")
+  savePromoteSettings(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.school.savePromoteSettings(user.tenantId, body);
+  }
+
   @Post("students/promote")
   promoteStudents(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
-    return this.school.promoteStudents(user.tenantId, body);
+    return this.school.promoteStudents(user.tenantId, user.id, body);
   }
 
   @Get("students/:id")

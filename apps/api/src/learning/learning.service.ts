@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import {
+  admissionLetters,
   attendanceRecords,
   behaviourRatings,
   certificateTemplates,
@@ -13,14 +14,16 @@ import {
   schoolPreferences,
   exams,
   examSubjects,
+  resultCardRuns,
   gradingSettings,
+  families,
   homework,
   students,
   subjects,
   type Database,
 } from "@nepatronix/db";
 import { randomBytes } from "crypto";
-import { and, asc, desc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
 import QRCode from "qrcode";
 import type { AuthUser } from "../auth/current-user.decorator";
 import { linkedStudentIds } from "../auth/children";
@@ -39,6 +42,16 @@ type Settings = {
 };
 
 const allowedMime = new Set(["image/jpeg", "image/png", "image/gif", "image/webp", "application/pdf"]);
+
+const defaultAdmissionRules = `The school rules have been established in partnership with the community over a long period of time. They reflect the school community's expectations in terms of acceptable standards of behaviour, dress and personal presentation in the widest sense.
+Students are expected to follow the school rules at all times when on the school grounds, representing the school, attending a school activity or when clearly associated with the school i.e. when wearing school uniform.
+Students have the responsibility:
+To attend school regularly
+To respect the right of others to learn
+To respect their peers and teachers regardless of ethnicity, religion or gender
+To respect the property and equipment of the school and others
+To carry out reasonable instructions to the best of their ability
+To conduct themselves in a courteous and appropriate manner in school and in public`;
 
 const defaultCertificateTemplate = {
   name: "leave",
@@ -236,31 +249,64 @@ export class LearningService {
   }
 
   async listExams(tenantId: string) {
-    return this.db.select().from(exams).where(eq(exams.tenantId, tenantId)).orderBy(desc(exams.startDate));
+    const rows = await this.db.select().from(exams).where(eq(exams.tenantId, tenantId)).orderBy(desc(exams.startDate), desc(exams.createdAt));
+    const counts = await this.db
+      .select({ examId: examSubjects.examId, subjects: count() })
+      .from(examSubjects)
+      .where(eq(examSubjects.tenantId, tenantId))
+      .groupBy(examSubjects.examId);
+    const byExam = new Map(counts.map((row) => [row.examId, Number(row.subjects)]));
+    return rows.map((row) => ({ ...row, subjectCount: byExam.get(row.id) ?? 0 }));
   }
 
   async createExam(tenantId: string, body: Record<string, unknown>) {
+    const name = required(body.name, "Examination name");
+    if (name.length > 120) throw new BadRequestException("Examination name must be 120 characters or less.");
     const startDate = dateKey(body.startDate, "Start date");
     const endDate = dateKey(body.endDate, "End date");
     if (startDate > endDate) throw new BadRequestException("The start date is after the end date");
-    const [row] = await this.db
-      .insert(exams)
-      .values({ tenantId, name: required(body.name, "Exam name"), startDate, endDate, status: "published" })
-      .returning();
-    return row;
+    const [existing] = await this.db
+      .select({ id: exams.id })
+      .from(exams)
+      .where(and(eq(exams.tenantId, tenantId), eq(exams.name, name)))
+      .limit(1);
+    if (existing) throw new ConflictException("An exam with this name already exists.");
+    try {
+      const [row] = await this.db
+        .insert(exams)
+        .values({ tenantId, name, startDate, endDate, status: "published", updatedAt: new Date() })
+        .returning();
+      return { ...row, subjectCount: 0 };
+    } catch (error) {
+      const cause = (error as { cause?: { code?: string }; code?: string }).cause;
+      if (cause?.code === "23505" || (error as { code?: string }).code === "23505") {
+        throw new ConflictException("An exam with this name already exists.");
+      }
+      throw error;
+    }
   }
 
   async updateExam(tenantId: string, id: string, body: Record<string, unknown>) {
     await this.requireExam(tenantId, id);
+    const name = required(body.name, "Examination name");
+    if (name.length > 120) throw new BadRequestException("Examination name must be 120 characters or less.");
     const startDate = dateKey(body.startDate, "Start date");
     const endDate = dateKey(body.endDate, "End date");
     if (startDate > endDate) throw new BadRequestException("The start date is after the end date");
-    const [row] = await this.db
-      .update(exams)
-      .set({ name: required(body.name, "Exam name"), startDate, endDate })
-      .where(eq(exams.id, id))
-      .returning();
-    return row;
+    try {
+      const [row] = await this.db
+        .update(exams)
+        .set({ name, startDate, endDate, updatedAt: new Date() })
+        .where(eq(exams.id, id))
+        .returning();
+      return row;
+    } catch (error) {
+      const cause = (error as { cause?: { code?: string }; code?: string }).cause;
+      if (cause?.code === "23505" || (error as { code?: string }).code === "23505") {
+        throw new ConflictException("An exam with this name already exists.");
+      }
+      throw error;
+    }
   }
 
   async deleteExam(tenantId: string, id: string) {
@@ -586,7 +632,7 @@ export class LearningService {
     };
   }
 
-  async reportCard(tenantId: string, registration: string) {
+  async reportCard(tenantId: string, registration: string, examId?: string) {
     const student = await this.studentByRegistration(tenantId, registration);
     const settings = await this.readSettings(tenantId);
     const classmates = await this.activeStudents(tenantId, student.classId);
@@ -595,7 +641,11 @@ export class LearningService {
       .from(attendanceRecords)
       .where(and(eq(attendanceRecords.tenantId, tenantId), eq(attendanceRecords.studentId, student.id)));
     const attendancePercent = attendance.length ? round2((attendance.filter((row) => row.status === "present").length / attendance.length) * 100) : null;
-    const examList = await this.db.select().from(exams).where(eq(exams.tenantId, tenantId)).orderBy(desc(exams.startDate));
+    let examList = await this.db.select().from(exams).where(eq(exams.tenantId, tenantId)).orderBy(desc(exams.startDate));
+    if (examId) {
+      examList = examList.filter((exam) => exam.id === examId);
+      if (!examList.length) throw new NotFoundException("Exam not found");
+    }
     const cognitive = [];
     for (const exam of examList) {
       const card = await this.oneResult(tenantId, exam, student);
@@ -619,7 +669,11 @@ export class LearningService {
     const ranked = ranks.filter((row) => row.percent !== null).sort((a, b) => (b.percent ?? 0) - (a.percent ?? 0));
     const position = overallPercent === null ? null : ranked.findIndex((row) => row.id === student.id) + 1;
     const percents = ranked.map((row) => row.percent ?? 0);
+    if (examId) {
+      await this.logResultCard(tenantId, { examId, mode: "student", studentId: student.id, classId: student.classId });
+    }
     return {
+      exam: examList.length === 1 ? { id: examList[0].id, name: examList[0].name } : null,
       student: {
         registrationNo: student.registrationNo,
         name: student.name,
@@ -658,14 +712,27 @@ export class LearningService {
     };
   }
 
-  async progressReport(tenantId: string, classId: string) {
+  async progressReport(tenantId: string, classId: string, examId?: string) {
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(classId)) {
       throw new BadRequestException("Choose a class");
     }
     const classroom = await this.requireClass(tenantId, classId);
     const people = await this.activeStudents(tenantId, classroom.id);
-    const examList = await this.db.select().from(exams).where(eq(exams.tenantId, tenantId)).orderBy(asc(exams.startDate));
-    if (!people.length) return { className: classroom.name, exams: examList.map((exam) => exam.name), students: [], message: "No active students." };
+    let examList = await this.db.select().from(exams).where(eq(exams.tenantId, tenantId)).orderBy(asc(exams.startDate));
+    if (examId) {
+      examList = examList.filter((exam) => exam.id === examId);
+      if (!examList.length) throw new NotFoundException("Exam not found");
+    }
+    if (!people.length) {
+      if (examId) await this.logResultCard(tenantId, { examId, mode: "class", classId: classroom.id });
+      return {
+        className: classroom.name,
+        exam: examList.length === 1 ? { id: examList[0].id, name: examList[0].name } : null,
+        exams: examList.map((exam) => exam.name),
+        students: [],
+        message: "No active students.",
+      };
+    }
     const settings = await this.readSettings(tenantId);
     const students = [];
     for (const person of people) {
@@ -696,7 +763,30 @@ export class LearningService {
         exams: examRows,
       });
     }
-    return { className: classroom.name, exams: examList.map((exam) => exam.name), students, message: null };
+    if (examId) await this.logResultCard(tenantId, { examId, mode: "class", classId: classroom.id });
+    return {
+      className: classroom.name,
+      exam: examList.length === 1 ? { id: examList[0].id, name: examList[0].name } : null,
+      exams: examList.map((exam) => exam.name),
+      students,
+      message: null,
+    };
+  }
+
+  async logResultCard(tenantId: string, input: { examId: string; mode: "student" | "class"; studentId?: string | null; classId?: string | null }) {
+    await this.requireExam(tenantId, input.examId);
+    if (input.mode !== "student" && input.mode !== "class") throw new BadRequestException("Choose Student Wise or Class Wise.");
+    const [row] = await this.db
+      .insert(resultCardRuns)
+      .values({
+        tenantId,
+        examId: input.examId,
+        mode: input.mode,
+        studentId: input.studentId ?? null,
+        classId: input.classId ?? null,
+      })
+      .returning({ id: resultCardRuns.id });
+    return row;
   }
 
   async listTemplates(tenantId: string) {
@@ -856,21 +946,81 @@ export class LearningService {
     };
   }
 
-  async admissionLetter(tenantId: string, studentId: string, reveal: boolean) {
+  async admissionLetter(tenantId: string, studentId: string, reveal: boolean, actorId?: string | null) {
     const student = await this.studentById(tenantId, studentId);
     const frame = await this.letterFrame(tenantId, "student");
     const login = await this.studentPortal(tenantId, student.id, `s${student.registrationNo.replace(/[^a-z0-9]/gi, "").toLowerCase() || "student"}`, reveal);
+    const serial = await this.ensureAdmissionSerial(tenantId, student.id, actorId);
+    const webUrl = frame.portalLoginUrl || frame.instituteWebsite || "";
+    const androidUrl = frame.androidAppUrl || webUrl;
+    const iosUrl = frame.iosAppUrl || webUrl;
+    const webQr = webUrl || (login.username ? `nepatronix:portal:${login.username}` : "");
+    const [webQrDataUrl, androidQrDataUrl, iosQrDataUrl] = await Promise.all([
+      webQr ? QRCode.toDataURL(webQr, { margin: 1, width: 180 }) : Promise.resolve(null),
+      androidUrl ? QRCode.toDataURL(androidUrl, { margin: 1, width: 180 }) : Promise.resolve(webQr ? QRCode.toDataURL(webQr, { margin: 1, width: 180 }) : null),
+      iosUrl ? QRCode.toDataURL(iosUrl, { margin: 1, width: 180 }) : Promise.resolve(webQr ? QRCode.toDataURL(webQr, { margin: 1, width: 180 }) : null),
+    ]);
     return {
-      title: "Admission letter",
-      ...frame,
+      title: "Admission Letter",
+      studentId: student.id,
+      serialNo: serial,
+      photoUrl: student.photoUrl,
+      status: student.status,
       name: student.name,
+      registrationNo: student.registrationNo,
+      className: student.className,
+      dateOfBirth: this.formatDate(student.dateOfBirth, frame.dateFormat),
+      admissionDate: this.formatDate(student.admissionDate, frame.dateFormat),
+      birthId: student.birthId || "",
+      gender: this.prettyLabel(student.gender),
+      religion: student.religion || "",
+      discount: this.discountLabel(student.discountType, student.discountPercent, student.discountAmount),
+      address: student.address || "",
+      identificationMark: student.identificationMark || "",
+      bloodGroup: student.bloodGroup || "",
+      disease: student.disease || "",
+      caste: student.caste || "",
+      orphan: this.prettyLabel(student.orphan),
+      osc: this.prettyLabel(student.osc),
+      previousSchool: student.previousSchool || "",
+      previousId: student.previousId || "",
+      note: student.note || "",
+      familyName: student.familyName || "",
+      siblings: student.siblings || "",
+      fatherName: student.fatherName || "",
+      fatherNationalId: student.fatherNationalId || "",
+      fatherEducation: student.fatherEducation || "",
+      fatherMobile: student.fatherMobile || "",
+      fatherOccupation: student.fatherOccupation || "",
+      fatherProfession: student.fatherProfession || "",
+      fatherIncome: student.fatherIncome || "",
+      motherName: student.motherName || "",
+      motherNationalId: student.motherNationalId || "",
+      motherEducation: student.motherEducation || "",
+      motherMobile: student.motherMobile || "",
+      motherOccupation: student.motherOccupation || "",
+      motherProfession: student.motherProfession || "",
+      motherIncome: student.motherIncome || "",
+      username: login.username,
+      password: login.password,
+      passwordNote: login.passwordNote,
+      webQrDataUrl,
+      androidQrDataUrl,
+      iosQrDataUrl,
+      qrDataUrl: webQrDataUrl,
       lines: [
         `Registration ${student.registrationNo}`,
         `Class ${student.className}`,
         `Guardian ${student.fatherName || "—"}`,
-        `Admitted ${student.admissionDate}`,
+        `Admitted ${this.formatDate(student.admissionDate, frame.dateFormat)}`,
       ],
-      ...login,
+      instituteName: frame.instituteName,
+      institutePhone: frame.institutePhone,
+      instituteLogo: frame.instituteLogo,
+      instituteWebsite: frame.instituteWebsite,
+      instituteEmail: frame.instituteEmail,
+      instituteTagline: frame.instituteTagline,
+      rules: frame.rules,
     };
   }
 
@@ -879,7 +1029,7 @@ export class LearningService {
       const linked = await linkedStudentIds(this.db, user);
       if (!linked.has(studentId)) throw new ForbiddenException("That student record is not linked to this login.");
     }
-    return this.admissionLetter(user.tenantId, studentId, reveal);
+    return this.admissionLetter(user.tenantId, studentId, reveal, user.id);
   }
 
   async assertOwnRegistration(user: AuthUser, registration: string) {
@@ -1140,22 +1290,108 @@ export class LearningService {
 
   private async letterFrame(tenantId: string, kind: "student" | "employee") {
     const [institute] = await this.db
-      .select({ name: institutes.name, phone: institutes.phone, logoUrl: institutes.logoUrl })
+      .select({
+        name: institutes.name,
+        phone: institutes.phone,
+        logoUrl: institutes.logoUrl,
+        website: institutes.website,
+        email: institutes.email,
+        targetLine: institutes.targetLine,
+        dateFormat: institutes.dateFormat,
+      })
       .from(institutes)
       .where(eq(institutes.tenantId, tenantId))
       .limit(1);
     const [prefs] = await this.db
-      .select({ studentRules: schoolPreferences.studentRules, employeeRules: schoolPreferences.employeeRules })
+      .select({
+        studentRules: schoolPreferences.studentRules,
+        employeeRules: schoolPreferences.employeeRules,
+        portalLoginUrl: schoolPreferences.portalLoginUrl,
+        androidAppUrl: schoolPreferences.androidAppUrl,
+        iosAppUrl: schoolPreferences.iosAppUrl,
+      })
       .from(schoolPreferences)
       .where(eq(schoolPreferences.tenantId, tenantId))
       .limit(1);
-    const rules = (kind === "student" ? prefs?.studentRules : prefs?.employeeRules)?.trim();
+    const savedRules = (kind === "student" ? prefs?.studentRules : prefs?.employeeRules)?.trim();
     return {
       instituteName: institute?.name ?? "",
       institutePhone: institute?.phone ?? "",
       instituteLogo: institute?.logoUrl ?? null,
-      rules: rules || "No rules have been saved.",
+      instituteWebsite: institute?.website ?? "",
+      instituteEmail: institute?.email ?? "",
+      instituteTagline: institute?.targetLine ?? "",
+      dateFormat: institute?.dateFormat || "d MMMM, yyyy",
+      portalLoginUrl: prefs?.portalLoginUrl?.trim() ?? "",
+      androidAppUrl: prefs?.androidAppUrl?.trim() ?? "",
+      iosAppUrl: prefs?.iosAppUrl?.trim() ?? "",
+      rules: savedRules || (kind === "student" ? defaultAdmissionRules : "No rules have been saved."),
     };
+  }
+
+  private async ensureAdmissionSerial(tenantId: string, studentId: string, actorId?: string | null) {
+    const [existing] = await this.db
+      .select({ serialNo: admissionLetters.serialNo })
+      .from(admissionLetters)
+      .where(and(eq(admissionLetters.tenantId, tenantId), eq(admissionLetters.studentId, studentId)))
+      .limit(1);
+    if (existing) {
+      await this.db
+        .update(admissionLetters)
+        .set({ lastPrintedAt: new Date(), lastPrintedBy: actorId ?? null })
+        .where(and(eq(admissionLetters.tenantId, tenantId), eq(admissionLetters.studentId, studentId)));
+      return existing.serialNo;
+    }
+    const [peak] = await this.db
+      .select({ n: sql<number>`coalesce(max(${admissionLetters.serialNo}), 0)` })
+      .from(admissionLetters)
+      .where(eq(admissionLetters.tenantId, tenantId));
+    const serialNo = Number(peak?.n ?? 0) + 1;
+    try {
+      await this.db.insert(admissionLetters).values({
+        tenantId,
+        studentId,
+        serialNo,
+        lastPrintedBy: actorId ?? null,
+      });
+      return serialNo;
+    } catch (error) {
+      if (!this.unique(error)) throw error;
+      const [again] = await this.db
+        .select({ serialNo: admissionLetters.serialNo })
+        .from(admissionLetters)
+        .where(and(eq(admissionLetters.tenantId, tenantId), eq(admissionLetters.studentId, studentId)))
+        .limit(1);
+      if (!again) throw error;
+      return again.serialNo;
+    }
+  }
+
+  private formatDate(value: string | null | undefined, format: string) {
+    if (!value) return "";
+    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
+    if (!match) return value;
+    const [, year, month, day] = match;
+    if (format === "yyyy-MM-dd") return `${year}-${month}-${day}`;
+    if (format === "dd/MM/yyyy") return `${day}/${month}/${year}`;
+    const monthName = new Intl.DateTimeFormat("en-GB", { month: "long", timeZone: "UTC" }).format(
+      new Date(Date.UTC(Number(year), Number(month) - 1, Number(day))),
+    );
+    return `${day} ${monthName}, ${year}`;
+  }
+
+  private prettyLabel(value: string | null | undefined) {
+    if (!value?.trim()) return "";
+    return value.replace(/_/g, " ").replace(/^\w/, (letter) => letter.toUpperCase());
+  }
+
+  private discountLabel(type: string, percent: string, amount: string) {
+    if (type === "fixed") {
+      const n = Number(amount);
+      return Number.isFinite(n) && n > 0 ? String(amount) : "";
+    }
+    const n = Number(percent);
+    return Number.isFinite(n) && n > 0 ? `${n}%` : "%";
   }
 
   private async studentPortal(tenantId: string, id: string, base: string, reveal: boolean) {
@@ -1264,13 +1500,46 @@ export class LearningService {
         registrationNo: students.registrationNo,
         classId: students.classId,
         className: classes.name,
+        status: students.status,
+        photoUrl: students.photoUrl,
         gender: students.gender,
         dateOfBirth: students.dateOfBirth,
         admissionDate: students.admissionDate,
+        birthId: students.birthId,
+        religion: students.religion,
+        discountType: students.discountType,
+        discountPercent: students.discountPercent,
+        discountAmount: students.discountAmount,
+        address: students.address,
+        identificationMark: students.identificationMark,
+        bloodGroup: students.bloodGroup,
+        disease: students.disease,
+        caste: students.caste,
+        orphan: students.orphan,
+        osc: students.osc,
+        previousSchool: students.previousSchool,
+        previousId: students.previousId,
+        note: students.note,
+        siblings: students.siblings,
+        familyName: families.name,
         fatherName: students.fatherName,
+        fatherNationalId: students.fatherNationalId,
+        fatherEducation: students.fatherEducation,
+        fatherMobile: students.fatherMobile,
+        fatherOccupation: students.fatherOccupation,
+        fatherProfession: students.fatherProfession,
+        fatherIncome: students.fatherIncome,
+        motherName: students.motherName,
+        motherNationalId: students.motherNationalId,
+        motherEducation: students.motherEducation,
+        motherMobile: students.motherMobile,
+        motherOccupation: students.motherOccupation,
+        motherProfession: students.motherProfession,
+        motherIncome: students.motherIncome,
       })
       .from(students)
       .innerJoin(classes, eq(classes.id, students.classId))
+      .leftJoin(families, eq(families.id, students.familyId))
       .where(and(eq(students.tenantId, tenantId), eq(students.id, id)))
       .limit(1);
     if (!row) throw new NotFoundException("Student not found.");

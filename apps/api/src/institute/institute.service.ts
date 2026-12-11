@@ -8,6 +8,7 @@ export type InstituteInput = {
   targetLine: string;
   phone: string;
   website?: string;
+  email?: string;
   address: string;
   country: string;
   timezone?: string;
@@ -51,6 +52,7 @@ export class InstituteService {
         targetLine: input.targetLine.trim(),
         phone: input.phone.trim(),
         website: input.website?.trim() || null,
+        email: input.email?.trim() || null,
         address: input.address.trim(),
         country: input.country.trim(),
         timezone: input.timezone?.trim() || "Asia/Kathmandu",
@@ -85,7 +87,20 @@ export class InstituteService {
     const direction = body.direction === "rtl" ? "rtl" : "ltr";
     const sidebar = body.sidebar === "light" ? "light" : "dark";
     const headers = ["dark", "red", "dark-green", "green", "blue", "white"];
-    const colors = ["teal", "blue", "red", "green", "amber"];
+    const colors = [
+      "red",
+      "pink",
+      "teal",
+      "blue",
+      "amber",
+      "orange",
+      "white",
+      "indigo",
+      "magenta",
+      "deep-orange",
+      "green",
+      "purple",
+    ];
     const languages = ["English", "Nepali", "Hindi", "Urdu", "Arabic", "Bengali", "Chinese", "French", "Spanish", "Xhosa"];
     const header = headers.includes(String(body.header)) ? String(body.header) : "dark";
     const activeColor = colors.includes(String(body.activeColor)) ? String(body.activeColor) : "teal";
@@ -100,6 +115,9 @@ export class InstituteService {
         language,
         studentRules: typeof body.studentRules === "string" ? body.studentRules.trim() : "",
         employeeRules: typeof body.employeeRules === "string" ? body.employeeRules.trim() : "",
+        ...(typeof body.portalLoginUrl === "string" ? { portalLoginUrl: body.portalLoginUrl.trim() } : {}),
+        ...(typeof body.androidAppUrl === "string" ? { androidAppUrl: body.androidAppUrl.trim() } : {}),
+        ...(typeof body.iosAppUrl === "string" ? { iosAppUrl: body.iosAppUrl.trim() } : {}),
       })
       .where(eq(schoolPreferences.tenantId, tenantId))
       .returning();
@@ -119,7 +137,18 @@ export class InstituteService {
     const current = await this.preferences(tenantId);
     const [row] = await this.db
       .update(schoolPreferences)
-      .set({ direction: "ltr", sidebar: "dark", header: "dark", activeColor: "teal", language: "English", studentRules: current.studentRules, employeeRules: current.employeeRules })
+      .set({
+        direction: "ltr",
+        sidebar: "dark",
+        header: "dark",
+        activeColor: "teal",
+        language: "English",
+        studentRules: current.studentRules,
+        employeeRules: current.employeeRules,
+        portalLoginUrl: current.portalLoginUrl,
+        androidAppUrl: current.androidAppUrl,
+        iosAppUrl: current.iosAppUrl,
+      })
       .where(eq(schoolPreferences.tenantId, tenantId))
       .returning();
     return row;

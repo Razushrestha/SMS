@@ -106,6 +106,12 @@ export class AuthController {
     return this.auth.confirmVerification(user, body);
   }
 
+  @Get("account")
+  @UseGuards(AuthGuard)
+  account(@CurrentUser() user: AuthUser) {
+    return this.auth.getAccount(user);
+  }
+
   @Patch("account")
   @UseGuards(AuthGuard)
   updateAccount(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
@@ -135,6 +141,8 @@ export class AuthController {
   }
 
   private cookieSecure() {
-    return process.env.COOKIE_SECURE === "1" || process.env.NODE_ENV === "production";
+    // Only when HTTPS is actually serving the site. NODE_ENV=production on HTTP
+    // (IP:3030) would mark the cookie Secure and the browser would drop it.
+    return process.env.COOKIE_SECURE === "1";
   }
 }

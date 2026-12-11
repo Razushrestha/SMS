@@ -124,6 +124,7 @@ cd /var/www/nepatronix-sms
 sudo -u nepatronix git pull
 sudo -u nepatronix npm ci
 sudo -u nepatronix npm run db:migrate
+sudo -u nepatronix npm run seed
 sudo -u nepatronix npm run build
 systemctl restart nepatronix-api nepatronix-web
 ```

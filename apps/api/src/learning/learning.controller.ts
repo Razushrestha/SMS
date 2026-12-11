@@ -185,20 +185,24 @@ export class LearningController {
   }
 
   @Get("progress")
-  progress(@CurrentUser() user: AuthUser, @Query("classId") classId: string) {
-    return this.learning.progressReport(user.tenantId, classId ?? "");
+  progress(@CurrentUser() user: AuthUser, @Query("classId") classId: string, @Query("examId") examId?: string) {
+    return this.learning.progressReport(user.tenantId, classId ?? "", examId?.trim() || undefined);
   }
 
   @Get("report-cards")
-  async reportCard(@CurrentUser() user: AuthUser, @Query("registration") registration: string) {
+  async reportCard(
+    @CurrentUser() user: AuthUser,
+    @Query("registration") registration: string,
+    @Query("examId") examId?: string,
+  ) {
     await this.learning.assertOwnRegistration(user, registration ?? "");
-    return this.learning.reportCard(user.tenantId, registration ?? "");
+    return this.learning.reportCard(user.tenantId, registration ?? "", examId?.trim() || undefined);
   }
 
   @Post("letters/admission")
   admission(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
     const studentId = typeof body.studentId === "string" ? body.studentId : "";
-    return this.learning.admissionLetter(user.tenantId, studentId, true);
+    return this.learning.admissionLetterFor(user, studentId, true);
   }
 
   @Get("letters/admission/:studentId")

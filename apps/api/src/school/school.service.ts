@@ -4,28 +4,40 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  ServiceUnavailableException,
 } from "@nestjs/common";
 import { randomBytes } from "crypto";
 import {
+  admissionFormSettings,
   attendanceRecords,
   classes,
   employees,
   salaryPayments,
   families,
   feePayments,
+  idCardPrints,
+  idCardSettings,
   institutes,
   smsAccounts,
   smsMessages,
   smsOptOuts,
+  studentListPrints,
+  studentListSettings,
+  studentLoginSettings,
+  studentPromoteSettings,
+  studentPromotions,
   students,
   subjects,
   type Database,
 } from "@nepatronix/db";
-import { and, asc, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import QRCode from "qrcode";
 import type { AuthUser } from "../auth/current-user.decorator";
 import { linkedStudentIds } from "../auth/children";
 import { hashPassword, verifyPassword } from "../auth/session";
 import { DB } from "../db/db.module";
+import { schemaUnavailable, tableReady } from "../common/schema-error";
+import { barcodeDataUrl } from "./barcode";
 
 const STAFF_ROLES = ["principal", "management_staff", "teacher", "accountant", "store_manager", "other"] as const;
 
@@ -59,7 +71,7 @@ function photo(value: unknown) {
   const match = value.match(/^data:(image\/(?:jpeg|png|gif|webp));base64,([A-Za-z0-9+/=]+)$/);
   if (!match) throw new BadRequestException("Photo must be a JPG, PNG, GIF, or WEBP");
   const bytes = Math.floor((match[2].length * 3) / 4);
-  if (bytes > 100 * 1024) throw new BadRequestException("Photo must be 100 KB or smaller");
+  if (bytes > 100 * 1024 * 1024) throw new BadRequestException("Photo must be 100 MB or smaller");
   return value;
 }
 
@@ -255,19 +267,39 @@ export class SchoolService {
     return { ok: true };
   }
 
-  listClasses(tenantId: string) {
-    return this.db
+  async listClasses(tenantId: string) {
+    const rows = await this.db
       .select({
         id: classes.id,
         name: classes.name,
         monthlyFee: classes.monthlyFee,
         teacherId: classes.teacherId,
         teacherName: employees.name,
+        updatedAt: classes.updatedAt,
       })
       .from(classes)
       .innerJoin(employees, eq(employees.id, classes.teacherId))
       .where(eq(classes.tenantId, tenantId))
       .orderBy(classes.name);
+    const stats = await this.db
+      .select({
+        classId: students.classId,
+        total: count(),
+        boys: sql<number>`count(*) filter (where ${students.gender} = 'male')`.mapWith(Number),
+        girls: sql<number>`count(*) filter (where ${students.gender} = 'female')`.mapWith(Number),
+      })
+      .from(students)
+      .where(and(eq(students.tenantId, tenantId), eq(students.status, "active")))
+      .groupBy(students.classId);
+    const byClass = new Map(stats.map((row) => [row.classId, row]));
+    return rows.map((row) => {
+      const stat = byClass.get(row.id);
+      const studentCount = stat?.total ?? 0;
+      const boys = stat?.boys ?? 0;
+      const girls = stat?.girls ?? 0;
+      const unspecified = Math.max(0, studentCount - boys - girls);
+      return { ...row, studentCount, boys, girls, unspecified };
+    });
   }
 
   async createClass(tenantId: string, body: Record<string, unknown>) {
@@ -300,6 +332,7 @@ export class SchoolService {
           name: required(body.name, "Class name"),
           monthlyFee: money(body.monthlyFee, "Monthly tuition"),
           teacherId,
+          updatedAt: new Date(),
         })
         .where(and(eq(classes.id, id), eq(classes.tenantId, tenantId)))
         .returning();
@@ -387,16 +420,138 @@ export class SchoolService {
   }
 
   async studentMeta(tenantId: string) {
+    const settings = await this.admissionSettings(tenantId);
     const [last] = await this.db
       .select({ registrationNo: students.registrationNo })
       .from(students)
       .where(eq(students.tenantId, tenantId))
       .orderBy(desc(students.createdAt))
       .limit(1);
-    return { lastRegistration: last?.registrationNo ?? null };
+    return { lastRegistration: last?.registrationNo ?? null, settings };
+  }
+
+  async saveAdmissionSettings(tenantId: string, body: Record<string, unknown>) {
+    const allowed = [
+      "photoUrl",
+      "smsPhone",
+      "dateOfBirth",
+      "birthId",
+      "orphan",
+      "gender",
+      "caste",
+      "osc",
+      "identificationMark",
+      "previousSchool",
+      "religion",
+      "bloodGroup",
+      "previousId",
+      "familyId",
+      "disease",
+      "note",
+      "siblings",
+      "address",
+      "father",
+      "mother",
+    ];
+    const hiddenFields = Array.isArray(body.hiddenFields)
+      ? body.hiddenFields.filter((item): item is string => typeof item === "string" && allowed.includes(item))
+      : [];
+    if (!tableReady(admissionFormSettings)) {
+      throw new ServiceUnavailableException("Admission form settings are not available. Restart the API after a database rebuild.");
+    }
+    await this.admissionSettings(tenantId);
+    const [row] = await this.db
+      .update(admissionFormSettings)
+      .set({ hiddenFields, updatedAt: new Date() })
+      .where(eq(admissionFormSettings.tenantId, tenantId))
+      .returning();
+    return row;
+  }
+
+  async importStudents(tenantId: string, body: Record<string, unknown>) {
+    const rows = Array.isArray(body.rows) ? body.rows : [];
+    if (!rows.length) throw new BadRequestException("Upload at least one student row.");
+    if (rows.length > 200) throw new BadRequestException("Import up to 200 students at a time.");
+    const rooms = await this.db.select({ id: classes.id, name: classes.name }).from(classes).where(eq(classes.tenantId, tenantId));
+    const byClass = new Map(rooms.map((room) => [room.name.trim().toLowerCase(), room.id]));
+    const familyRows = await this.listFamilies(tenantId);
+    const byFamily = new Map(familyRows.map((family) => [family.name.trim().toLowerCase(), family.id]));
+    const created: string[] = [];
+    const errors: Array<{ row: number; message: string }> = [];
+    for (const [index, item] of rows.entries()) {
+      if (!item || typeof item !== "object") {
+        errors.push({ row: index + 1, message: "Row is empty." });
+        continue;
+      }
+      const row = item as Record<string, unknown>;
+      const className = typeof row.className === "string" ? row.className.trim() : "";
+      const classId = typeof row.classId === "string" && row.classId.trim() ? row.classId.trim() : byClass.get(className.toLowerCase());
+      if (!classId) {
+        errors.push({ row: index + 1, message: className ? `Class "${className}" was not found.` : "Class is required." });
+        continue;
+      }
+      const familyName = typeof row.familyName === "string" ? row.familyName.trim() : "";
+      const familyId = typeof row.familyId === "string" && row.familyId.trim() ? row.familyId.trim() : familyName ? byFamily.get(familyName.toLowerCase()) : undefined;
+      try {
+        const saved = await this.createStudent(tenantId, {
+          ...row,
+          classId,
+          familyId: familyId ?? "",
+          admissionDate: this.importDate(row.admissionDate) ?? row.admissionDate,
+          dateOfBirth: this.importDate(row.dateOfBirth) ?? row.dateOfBirth,
+        });
+        if (saved?.id) created.push(saved.id);
+      } catch (error) {
+        errors.push({
+          row: index + 1,
+          message: error instanceof Error ? error.message : "Could not import this student.",
+        });
+      }
+    }
+    return { created: created.length, errors };
+  }
+
+  private importDate(value: unknown) {
+    if (typeof value !== "string") return null;
+    const trimmed = value.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+    const match = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(trimmed);
+    if (!match) return null;
+    const first = Number(match[1]);
+    const second = Number(match[2]);
+    const year = match[3];
+    const dayFirst = first > 12;
+    const month = dayFirst ? second : first;
+    const day = dayFirst ? first : second;
+    if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+    return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  }
+
+  private async admissionSettings(tenantId: string) {
+    const fallback = { tenantId, hiddenFields: [] as string[], updatedAt: new Date() };
+    if (!tableReady(admissionFormSettings)) return fallback;
+    try {
+      const [existing] = await this.db
+        .select()
+        .from(admissionFormSettings)
+        .where(eq(admissionFormSettings.tenantId, tenantId))
+        .limit(1);
+      if (existing) return existing;
+      const [created] = await this.db.insert(admissionFormSettings).values({ tenantId }).returning();
+      return created ?? fallback;
+    } catch (error) {
+      if (schemaUnavailable(error)) return fallback;
+      throw error;
+    }
   }
 
   async basicList(tenantId: string) {
+    const settings = await this.listSettings(tenantId);
+    const [institute] = await this.db
+      .select({ currencySymbol: institutes.currencySymbol })
+      .from(institutes)
+      .where(eq(institutes.tenantId, tenantId))
+      .limit(1);
     const people = await this.db
       .select({
         id: students.id,
@@ -405,35 +560,101 @@ export class SchoolService {
         fatherName: students.fatherName,
         classId: students.classId,
         className: classes.name,
+        status: students.status,
         smsPhone: students.smsPhone,
         fatherMobile: students.fatherMobile,
+        motherMobile: students.motherMobile,
       })
       .from(students)
       .innerJoin(classes, eq(classes.id, students.classId))
       .where(eq(students.tenantId, tenantId))
-      .orderBy(asc(students.name));
+      .orderBy(asc(students.registrationNo));
     const dues = await this.db
       .select({
         studentId: feePayments.studentId,
-        due: sql<string>`coalesce(sum(${feePayments.due}), 0)`,
+        due: feePayments.due,
+        paidOn: feePayments.paidOn,
+        createdAt: feePayments.createdAt,
       })
       .from(feePayments)
       .where(eq(feePayments.tenantId, tenantId))
-      .groupBy(feePayments.studentId);
-    const dueByStudent = new Map(dues.map((row) => [row.studentId, Number(row.due)]));
-    return people.map((student) => {
-      const remaining = dueByStudent.get(student.id) ?? 0;
-      return {
-        id: student.id,
-        registrationNo: student.registrationNo,
-        name: student.name,
-        fatherName: student.fatherName,
-        classId: student.classId,
-        className: student.className,
-        feeRemaining: remaining > 0 ? remaining.toFixed(2) : null,
-        phone: student.smsPhone || student.fatherMobile,
-      };
-    });
+      .orderBy(desc(feePayments.paidOn), desc(feePayments.createdAt));
+    const dueByStudent = new Map<string, number>();
+    for (const row of dues) {
+      if (dueByStudent.has(row.studentId)) continue;
+      dueByStudent.set(row.studentId, Number(row.due));
+    }
+    return {
+      settings,
+      symbol: institute?.currencySymbol || "$",
+      rows: people.map((student) => {
+        const remaining = dueByStudent.get(student.id);
+        return {
+          id: student.id,
+          registrationNo: student.registrationNo,
+          name: student.name,
+          fatherName: student.fatherName,
+          classId: student.classId,
+          className: student.className,
+          status: student.status,
+          feeRemaining: remaining != null && remaining > 0 ? remaining.toFixed(2) : null,
+          phone: student.smsPhone || student.fatherMobile || student.motherMobile,
+        };
+      }),
+    };
+  }
+
+  async saveListSettings(tenantId: string, body: Record<string, unknown>) {
+    const allowed = ["sr", "registrationNo", "name", "fatherName", "className", "feeRemaining", "phone"];
+    const hiddenColumns = Array.isArray(body.hiddenColumns)
+      ? body.hiddenColumns.filter((item): item is string => typeof item === "string" && allowed.includes(item))
+      : [];
+    const pageSize = [10, 25, 50, 100].includes(Number(body.pageSize)) ? Number(body.pageSize) : 10;
+    if (!tableReady(studentListSettings)) {
+      throw new ServiceUnavailableException("List settings are not available. Restart the API after a database rebuild.");
+    }
+    await this.listSettings(tenantId);
+    const [row] = await this.db
+      .update(studentListSettings)
+      .set({ hiddenColumns, pageSize, updatedAt: new Date() })
+      .where(eq(studentListSettings.tenantId, tenantId))
+      .returning();
+    return row;
+  }
+
+  async logListPrint(tenantId: string, userId: string, body: Record<string, unknown>) {
+    const rowCount = Number(body.rowCount);
+    const classId = typeof body.classId === "string" && body.classId.trim() ? body.classId.trim() : null;
+    if (!tableReady(studentListPrints)) return { id: null, tenantId, classId, rowCount: Number.isFinite(rowCount) ? Math.round(rowCount) : 0, printedBy: userId };
+    try {
+      const [row] = await this.db
+        .insert(studentListPrints)
+        .values({
+          tenantId,
+          classId,
+          rowCount: Number.isFinite(rowCount) && rowCount >= 0 ? Math.round(rowCount) : 0,
+          printedBy: userId,
+        })
+        .returning();
+      return row;
+    } catch (error) {
+      if (schemaUnavailable(error)) return { id: null, tenantId, classId, rowCount: Number.isFinite(rowCount) ? Math.round(rowCount) : 0, printedBy: userId };
+      throw error;
+    }
+  }
+
+  private async listSettings(tenantId: string) {
+    const fallback = { tenantId, hiddenColumns: [] as string[], pageSize: 10, updatedAt: new Date() };
+    if (!tableReady(studentListSettings)) return fallback;
+    try {
+      const [existing] = await this.db.select().from(studentListSettings).where(eq(studentListSettings.tenantId, tenantId)).limit(1);
+      if (existing) return existing;
+      const [created] = await this.db.insert(studentListSettings).values({ tenantId }).returning();
+      return created ?? fallback;
+    } catch (error) {
+      if (schemaUnavailable(error)) return fallback;
+      throw error;
+    }
   }
 
   async infoReport(tenantId: string) {
@@ -549,6 +770,7 @@ export class SchoolService {
         smsPhone: students.smsPhone,
         fatherName: students.fatherName,
         photoUrl: students.photoUrl,
+        portalUsername: students.portalUsername,
       })
       .from(students)
       .innerJoin(classes, eq(classes.id, students.classId))
@@ -561,13 +783,27 @@ export class SchoolService {
     if (!query) return [];
     const rows = await this.listStudents(tenantId);
     return rows
-      .filter((row) => row.name.toLowerCase().includes(query) || row.registrationNo.toLowerCase() === query)
+      .filter(
+        (row) =>
+          row.name.toLowerCase().includes(query) ||
+          row.registrationNo.toLowerCase().includes(query),
+      )
       .slice(0, 8)
-      .map((row) => ({ id: row.id, name: row.name, registrationNo: row.registrationNo, className: row.className }));
+      .map((row) => ({
+        id: row.id,
+        name: row.name,
+        registrationNo: row.registrationNo,
+        className: row.className,
+        admissionDate: row.admissionDate,
+        status: row.status,
+        photoUrl: row.photoUrl,
+        portalUsername: row.portalUsername,
+      }));
   }
 
   async promotionList(tenantId: string) {
-    return this.db
+    const settings = await this.promoteSettings(tenantId);
+    const rows = await this.db
       .select({
         id: students.id,
         registrationNo: students.registrationNo,
@@ -578,26 +814,270 @@ export class SchoolService {
       .from(students)
       .innerJoin(classes, eq(classes.id, students.classId))
       .where(and(eq(students.tenantId, tenantId), eq(students.status, "active")))
-      .orderBy(asc(students.name));
+      .orderBy(asc(students.registrationNo));
+    return { settings, rows };
   }
 
-  async promoteStudents(tenantId: string, body: Record<string, unknown>) {
-    const moves = Array.isArray(body.moves) ? body.moves : [];
-    if (!moves.length) throw new BadRequestException("Choose a target class");
-    let updated = 0;
-    for (const item of moves) {
-      if (!item || typeof item !== "object") continue;
-      const row = item as Record<string, unknown>;
-      const studentId = required(row.studentId, "Student");
-      const classId = required(row.classId, "Target class");
-      const student = await this.requirePortalStudent(tenantId, studentId);
-      if (student.status !== "active") throw new BadRequestException("Inactive students are not promoted.");
-      await this.requireClass(tenantId, classId);
-      if (student.classId === classId) continue;
-      await this.db.update(students).set({ classId }).where(and(eq(students.id, studentId), eq(students.tenantId, tenantId)));
-      updated += 1;
+  async savePromoteSettings(tenantId: string, body: Record<string, unknown>) {
+    const pageSize = [10, 25, 50, 100].includes(Number(body.pageSize)) ? Number(body.pageSize) : 25;
+    if (!tableReady(studentPromoteSettings)) {
+      throw new ServiceUnavailableException("Promote settings are not available. Restart the API after a database rebuild.");
     }
-    return { updated };
+    await this.promoteSettings(tenantId);
+    const [row] = await this.db
+      .update(studentPromoteSettings)
+      .set({ pageSize, updatedAt: new Date() })
+      .where(eq(studentPromoteSettings.tenantId, tenantId))
+      .returning();
+    return row;
+  }
+
+  async promoteStudents(tenantId: string, userId: string, body: Record<string, unknown>) {
+    const targetClassId =
+      typeof body.classId === "string" && body.classId.trim()
+        ? body.classId.trim()
+        : typeof body.targetClassId === "string"
+          ? body.targetClassId.trim()
+          : "";
+    const fromMoves = Array.isArray(body.moves)
+      ? body.moves.flatMap((item) => {
+          if (!item || typeof item !== "object") return [];
+          const row = item as Record<string, unknown>;
+          return typeof row.studentId === "string" ? [row.studentId] : [];
+        })
+      : [];
+    const studentIds = [
+      ...new Set(
+        (Array.isArray(body.studentIds) ? body.studentIds : fromMoves).filter(
+          (id): id is string => typeof id === "string" && id.trim().length > 0,
+        ),
+      ),
+    ];
+    if (!studentIds.length) throw new BadRequestException("Select students to promote.");
+    if (!targetClassId) throw new BadRequestException("Choose a target class.");
+    const target = await this.db
+      .select({ id: classes.id, name: classes.name })
+      .from(classes)
+      .where(and(eq(classes.id, targetClassId), eq(classes.tenantId, tenantId)))
+      .limit(1)
+      .then((rows) => rows[0]);
+    if (!target) throw new BadRequestException("Choose a valid target class.");
+
+    const people = await this.db
+      .select({
+        id: students.id,
+        classId: students.classId,
+        status: students.status,
+        name: students.name,
+      })
+      .from(students)
+      .where(and(eq(students.tenantId, tenantId), inArray(students.id, studentIds)));
+    if (people.length !== studentIds.length) throw new NotFoundException("Student not found");
+    if (people.some((student) => student.status !== "active")) {
+      throw new BadRequestException("Inactive students are not promoted.");
+    }
+
+    const changing = people.filter((student) => student.classId !== targetClassId);
+    if (!changing.length) {
+      return { updated: 0, skipped: people.length, targetClass: target.name };
+    }
+
+    await this.db.transaction(async (tx) => {
+      for (const student of changing) {
+        await tx
+          .update(students)
+          .set({ classId: targetClassId })
+          .where(and(eq(students.id, student.id), eq(students.tenantId, tenantId)));
+        if (tableReady(studentPromotions)) {
+          try {
+            await tx.insert(studentPromotions).values({
+              tenantId,
+              studentId: student.id,
+              fromClassId: student.classId,
+              toClassId: targetClassId,
+              promotedBy: userId,
+            });
+          } catch (error) {
+            if (!schemaUnavailable(error)) throw error;
+          }
+        }
+      }
+    });
+
+    return {
+      updated: changing.length,
+      skipped: people.length - changing.length,
+      targetClass: target.name,
+    };
+  }
+
+  private async promoteSettings(tenantId: string) {
+    const fallback = { tenantId, pageSize: 25, updatedAt: new Date() };
+    if (!tableReady(studentPromoteSettings)) return fallback;
+    try {
+      const [existing] = await this.db
+        .select()
+        .from(studentPromoteSettings)
+        .where(eq(studentPromoteSettings.tenantId, tenantId))
+        .limit(1);
+      if (existing) return existing;
+      const [created] = await this.db.insert(studentPromoteSettings).values({ tenantId }).returning();
+      return created ?? fallback;
+    } catch (error) {
+      if (schemaUnavailable(error)) return fallback;
+      throw error;
+    }
+  }
+
+  async studentIdCards(tenantId: string) {
+    const settings = await this.idCardSettings(tenantId, "student");
+    const [institute] = await this.db
+      .select({
+        name: institutes.name,
+        logoUrl: institutes.logoUrl,
+        dateFormat: institutes.dateFormat,
+        website: institutes.website,
+      })
+      .from(institutes)
+      .where(eq(institutes.tenantId, tenantId))
+      .limit(1);
+    const rows = await this.db
+      .select({
+        id: students.id,
+        name: students.name,
+        registrationNo: students.registrationNo,
+        classId: students.classId,
+        className: classes.name,
+        admissionDate: students.admissionDate,
+        photoUrl: students.photoUrl,
+      })
+      .from(students)
+      .innerJoin(classes, eq(classes.id, students.classId))
+      .where(and(eq(students.tenantId, tenantId), eq(students.status, "active")))
+      .orderBy(asc(students.name));
+    const cards = await Promise.all(
+      rows.map(async (row) => {
+        const qrPayload = `nepatronix:student:${tenantId}:${row.registrationNo}`;
+        return {
+          ...row,
+          admissionLabel: this.cardDate(row.admissionDate),
+          barcodeDataUrl: settings.showBarcode ? barcodeDataUrl(row.registrationNo) : null,
+          qrDataUrl: settings.showQr ? await QRCode.toDataURL(qrPayload, { margin: 0, width: 140 }) : null,
+        };
+      }),
+    );
+    return { settings, institute: institute ?? null, cards };
+  }
+
+  async saveIdCardSettings(tenantId: string, kind: "student" | "employee", body: Record<string, unknown>) {
+    const styles = ["default", "1", "2", "3", "4"];
+    const style = styles.includes(String(body.style)) ? String(body.style) : "default";
+    const current = await this.idCardSettings(tenantId, kind);
+    const next = {
+      style,
+      showBarcode: body.showBarcode === undefined ? current.showBarcode : body.showBarcode === true || body.showBarcode === "true",
+      showQr: body.showQr === undefined ? current.showQr : body.showQr === true || body.showQr === "true",
+      showPhoto: body.showPhoto === undefined ? current.showPhoto : body.showPhoto === true || body.showPhoto === "true",
+      updatedAt: new Date(),
+    };
+    await this.db
+      .update(idCardSettings)
+      .set(next)
+      .where(and(eq(idCardSettings.tenantId, tenantId), eq(idCardSettings.kind, kind)));
+    return { ...current, ...next };
+  }
+
+  async logIdCardPrint(tenantId: string, userId: string, kind: "student" | "employee", body: Record<string, unknown>) {
+    const settings = await this.idCardSettings(tenantId, kind);
+    const style = typeof body.style === "string" ? body.style : settings.style;
+    const cardCount = Number(body.cardCount);
+    const [row] = await this.db
+      .insert(idCardPrints)
+      .values({
+        tenantId,
+        kind,
+        style,
+        cardCount: Number.isFinite(cardCount) && cardCount >= 0 ? Math.round(cardCount) : 0,
+        printedBy: userId,
+      })
+      .returning();
+    return row;
+  }
+
+  private async idCardSettings(tenantId: string, kind: "student" | "employee") {
+    const [existing] = await this.db
+      .select()
+      .from(idCardSettings)
+      .where(and(eq(idCardSettings.tenantId, tenantId), eq(idCardSettings.kind, kind)))
+      .limit(1);
+    if (existing) return existing;
+    const [created] = await this.db.insert(idCardSettings).values({ tenantId, kind }).returning();
+    return created;
+  }
+
+  private cardDate(value: string) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
+    if (!match) return value;
+    return new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(
+      new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]))),
+    );
+  }
+
+  async listStudentLogins(tenantId: string) {
+    const settings = await this.loginSettings(tenantId);
+    const rows = await this.db
+      .select({
+        id: students.id,
+        registrationNo: students.registrationNo,
+        name: students.name,
+        classId: students.classId,
+        className: classes.name,
+        username: students.portalUsername,
+        hasPassword: sql<boolean>`${students.portalPasswordHash} is not null`,
+        passwordSetAt: students.portalPasswordSetAt,
+        phone: students.smsPhone,
+      })
+      .from(students)
+      .innerJoin(classes, eq(classes.id, students.classId))
+      .where(eq(students.tenantId, tenantId))
+      .orderBy(asc(students.registrationNo));
+    return {
+      settings,
+      rows: rows.map((row) => ({
+        ...row,
+        hasPassword: Boolean(row.hasPassword),
+        phone: row.phone,
+      })),
+    };
+  }
+
+  async saveLoginSettings(tenantId: string, body: Record<string, unknown>) {
+    const allowed = ["id", "name", "className", "username", "password", "actions"];
+    const hiddenColumns = Array.isArray(body.hiddenColumns)
+      ? body.hiddenColumns.filter((item): item is string => typeof item === "string" && allowed.includes(item))
+      : [];
+    const pageSize = [10, 25, 50, 100].includes(Number(body.pageSize)) ? Number(body.pageSize) : 10;
+    await this.loginSettings(tenantId);
+    const [row] = await this.db
+      .update(studentLoginSettings)
+      .set({ hiddenColumns, pageSize, updatedAt: new Date() })
+      .where(eq(studentLoginSettings.tenantId, tenantId))
+      .returning();
+    return row;
+  }
+
+  private async loginSettings(tenantId: string) {
+    const fallback = { tenantId, hiddenColumns: [] as string[], pageSize: 10, updatedAt: new Date() };
+    if (!tableReady(studentLoginSettings)) return fallback;
+    try {
+      const [existing] = await this.db.select().from(studentLoginSettings).where(eq(studentLoginSettings.tenantId, tenantId)).limit(1);
+      if (existing) return existing;
+      const [created] = await this.db.insert(studentLoginSettings).values({ tenantId }).returning();
+      return created ?? fallback;
+    } catch (error) {
+      if (schemaUnavailable(error)) return fallback;
+      throw error;
+    }
   }
 
   async portalLogin(tenantId: string, id: string) {
@@ -615,39 +1095,67 @@ export class SchoolService {
   }
 
   async savePortalUsername(tenantId: string, id: string, body: Record<string, unknown>) {
-    await this.requirePortalStudent(tenantId, id);
-    const username = required(body.username, "Username").toLowerCase();
-    if (!/^[a-z0-9]{1,24}$/.test(username)) throw new BadRequestException("Use 1 to 24 letters or numbers");
+    const student = await this.requirePortalStudent(tenantId, id);
+    const username = required(body.username, "Username").trim();
+    if (!/^[a-zA-Z0-9]{1,32}$/.test(username)) throw new BadRequestException("Use 1 to 32 letters or numbers");
     const [studentClash] = await this.db
       .select({ id: students.id })
       .from(students)
-      .where(and(eq(students.tenantId, tenantId), eq(students.portalUsername, username)))
+      .where(and(eq(students.tenantId, tenantId), sql`lower(${students.portalUsername}) = ${username.toLowerCase()}`))
       .limit(1);
     if (studentClash && studentClash.id !== id) throw new ConflictException("That username is already used.");
     const [staffClash] = await this.db
       .select({ id: employees.id })
       .from(employees)
-      .where(and(eq(employees.tenantId, tenantId), eq(employees.portalUsername, username)))
+      .where(and(eq(employees.tenantId, tenantId), sql`lower(${employees.portalUsername}) = ${username.toLowerCase()}`))
       .limit(1);
     if (staffClash) throw new ConflictException("That username is already used.");
-    await this.db.update(students).set({ portalUsername: username }).where(and(eq(students.id, id), eq(students.tenantId, tenantId)));
-    return { username };
+    const supplied = typeof body.password === "string" ? body.password.trim() : "";
+    let password: string | null = null;
+    let passwordHash: string | undefined;
+    if (supplied) {
+      if (supplied.length < 6 || supplied.length > 64) throw new BadRequestException("Password must be 6 to 64 characters");
+      passwordHash = hashPassword(supplied);
+      password = supplied;
+    } else if (!student.portalPasswordHash) {
+      password = this.oneTimePortalPassword();
+      passwordHash = hashPassword(password);
+    }
+    await this.db
+      .update(students)
+      .set({
+        portalUsername: username,
+        ...(passwordHash ? { portalPasswordHash: passwordHash, portalPasswordSetAt: new Date() } : {}),
+      })
+      .where(and(eq(students.id, id), eq(students.tenantId, tenantId)));
+    return {
+      username,
+      password,
+      hasPassword: true,
+      passwordNote: password
+        ? "This password is shown once. It is not stored in plain text."
+        : "Username saved. The password was not changed.",
+    };
   }
 
   async resetPortalPassword(tenantId: string, id: string) {
     const student = await this.requirePortalStudent(tenantId, id);
     if (!student.portalUsername) throw new BadRequestException("Save a username before resetting the password.");
-    const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
-    const password = [...randomBytes(12)].map((byte) => alphabet[byte % alphabet.length]).join("");
+    const password = this.oneTimePortalPassword();
     await this.db
       .update(students)
-      .set({ portalPasswordHash: hashPassword(password) })
+      .set({ portalPasswordHash: hashPassword(password), portalPasswordSetAt: new Date() })
       .where(and(eq(students.id, id), eq(students.tenantId, tenantId)));
     return {
       username: student.portalUsername,
       password,
       passwordNote: "This password is shown once. It is not stored and is left out of the next SMS unless you reset it again.",
     };
+  }
+
+  private oneTimePortalPassword() {
+    const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+    return [...randomBytes(12)].map((byte) => alphabet[byte % alphabet.length]).join("");
   }
 
   async sendPortalSms(tenantId: string, id: string, body: Record<string, unknown>) {
@@ -806,6 +1314,15 @@ export class SchoolService {
     if (gender && gender !== "male" && gender !== "female") {
       throw new BadRequestException("Gender must be male or female");
     }
+    const bloodGroup = optional(body.bloodGroup);
+    const bloodGroups = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"];
+    if (bloodGroup && !bloodGroups.includes(bloodGroup)) {
+      throw new BadRequestException("Choose a valid blood group");
+    }
+    const orphan = optional(body.orphan);
+    if (orphan && orphan !== "yes" && orphan !== "no") throw new BadRequestException("Orphan must be yes or no");
+    const osc = optional(body.osc);
+    if (osc && osc !== "yes" && osc !== "no") throw new BadRequestException("OSC must be yes or no");
     return {
       tenantId,
       registrationNo: required(body.registrationNo, "Registration number"),
@@ -822,15 +1339,15 @@ export class SchoolService {
       dateOfBirth: optional(body.dateOfBirth),
       gender,
       identificationMark: optional(body.identificationMark),
-      bloodGroup: optional(body.bloodGroup),
+      bloodGroup,
       disease: optional(body.disease),
       birthId: optional(body.birthId),
       caste: optional(body.caste),
       previousSchool: optional(body.previousSchool),
       previousId: optional(body.previousId),
       note: optional(body.note),
-      orphan: optional(body.orphan),
-      osc: optional(body.osc),
+      orphan,
+      osc,
       religion: optional(body.religion),
       siblings: optional(body.siblings),
       address: optional(body.address),

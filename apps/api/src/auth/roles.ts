@@ -129,7 +129,13 @@ export function canCall(role: string, method: string, path: string) {
     }
     if (clean === "/gps" || (clean.startsWith("/gps/") && !clean.startsWith("/gps/parent"))) return false;
   }
-  if (method === "GET" && /^\/learning\/letters\/admission\/[^/]+$/.test(clean)) {
+  if (
+    (method === "GET" && /^\/learning\/letters\/admission\/[^/]+$/.test(clean)) ||
+    (method === "POST" && clean === "/learning/letters/admission")
+  ) {
+    if (role === "student" || role === "parent") {
+      return method === "GET" && (canOpen(role, "/admin/students/letter") || canOpen(role, "/admin/students"));
+    }
     return canOpen(role, "/admin/students/letter") || canOpen(role, "/admin/students");
   }
   if (clean === "/learning" || clean.startsWith("/learning/")) {

@@ -42,6 +42,7 @@ export type Institute = {
   targetLine: string;
   phone: string;
   website: string | null;
+  email: string | null;
   address: string;
   country: string;
   timezone: string;
@@ -62,8 +63,12 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    const message = Array.isArray(data.message) ? data.message.join(", ") : data.message;
-    throw new Error(message || "Request failed");
+    const raw = Array.isArray(data.message) ? data.message.join(", ") : data.message;
+    const message =
+      !raw || raw === "Internal server error"
+        ? "The request could not be completed. Reload the page and try again."
+        : raw;
+    throw new Error(message);
   }
   return data as T;
 }

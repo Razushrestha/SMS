@@ -367,6 +367,7 @@ export class PlatformService implements OnModuleInit {
         status,
         expiresOn,
         notes,
+        billingInterval: status === "trial" ? "trial" : "yearly",
         updatedAt: new Date(),
       });
       await tx.insert(smsAccounts).values({ tenantId: tenant.id, balance: smsBalance });

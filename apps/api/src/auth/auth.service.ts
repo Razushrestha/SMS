@@ -1,11 +1,12 @@
 import { randomBytes } from "crypto";
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, UnauthorizedException } from "@nestjs/common";
-import { classes, employees, institutes, parentStudents, products, sessions, statementEntries, storeOrderLines, storeOrders, students, supportLoginTokens, tenants, users, type Database } from "@nepatronix/db";
+import { classes, employees, institutes, parentStudents, products, sessions, statementEntries, storeOrderLines, storeOrders, students, supportLoginTokens, tenantPlans, tenants, users, type Database } from "@nepatronix/db";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { DB } from "../db/db.module";
 import { type AuthUser } from "./current-user.decorator";
 import { loadSubscription } from "../plan/subscription";
 import { loginRoles } from "./roles";
+import { currencies, currencyByCode, timezones } from "../common/account-options";
 import { hashPassword, hashToken, newSessionToken, sessionExpiry, verifyPassword } from "./session";
 
 export type RegisterInput = {
@@ -309,20 +310,72 @@ export class AuthService {
     await this.db.delete(sessions).where(eq(sessions.tokenHash, tokenHash));
   }
 
+  async getAccount(user: AuthUser) {
+    const [profile] = await this.db
+      .select({ name: users.name, email: users.email, role: users.role })
+      .from(users)
+      .where(eq(users.id, user.id))
+      .limit(1);
+    const [institute] = await this.db
+      .select({
+        name: institutes.name,
+        logoUrl: institutes.logoUrl,
+        timezone: institutes.timezone,
+        currency: institutes.currency,
+        currencySymbol: institutes.currencySymbol,
+      })
+      .from(institutes)
+      .where(eq(institutes.tenantId, user.tenantId))
+      .limit(1);
+    const [plan] = await this.db.select().from(tenantPlans).where(eq(tenantPlans.tenantId, user.tenantId)).limit(1);
+    const billingInterval = plan?.status === "trial" ? "trial" : (plan?.billingInterval ?? "yearly");
+    return {
+      user: profile ?? { name: user.name, email: user.email, role: user.role },
+      institute: institute ?? null,
+      subscription: plan
+        ? {
+            planName: plan.planName,
+            status: plan.status,
+            billingInterval,
+            expiresOn: plan.expiresOn,
+          }
+        : null,
+      options: { timezones, currencies },
+    };
+  }
+
   async updateAccount(user: AuthUser, body: Record<string, unknown>) {
     const current = await this.passwordRow(user.id);
     let email = user.email;
     const nextEmail = typeof body.email === "string" ? body.email.trim().toLowerCase() : email;
-    const nextPassword = typeof body.newPassword === "string" ? body.newPassword : "";
+    const nextPassword =
+      typeof body.password === "string" && body.password.trim()
+        ? body.password
+        : typeof body.newPassword === "string"
+          ? body.newPassword
+          : "";
+    const currentPassword = String(body.currentPassword ?? "");
     if (nextEmail !== email || nextPassword.trim().length > 0) {
-      if (!verifyPassword(String(body.currentPassword ?? ""), current.passwordHash)) {
+      if (currentPassword && !verifyPassword(currentPassword, current.passwordHash)) {
         throw new UnauthorizedException("The password does not match.");
       }
     }
     if (nextEmail !== email) {
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nextEmail)) throw new BadRequestException("Enter a valid email");
+      if (!nextEmail) throw new BadRequestException("Email is required");
+      if (nextEmail.includes("@") && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nextEmail)) {
+        throw new BadRequestException("Enter a valid email");
+      }
       try {
-        await this.db.update(users).set({ email: nextEmail, emailVerified: false, verificationTokenHash: null, verificationExpiresAt: null }).where(eq(users.id, user.id));
+        await this.db
+          .update(users)
+          .set({
+            email: nextEmail,
+            emailVerified: false,
+            verificationTokenHash: null,
+            verificationExpiresAt: null,
+            updatedAt: new Date(),
+          })
+          .where(eq(users.id, user.id));
         email = nextEmail;
       } catch (error) {
         const cause = (error as { cause?: { code?: string }; code?: string }).cause;
@@ -332,22 +385,26 @@ export class AuthService {
     }
     if (nextPassword.trim().length > 0) {
       if (nextPassword.trim().length < 8) throw new BadRequestException("Use at least 8 characters.");
-      await this.db.update(users).set({ passwordHash: hashPassword(nextPassword.trim()) }).where(eq(users.id, user.id));
+      await this.db.update(users).set({ passwordHash: hashPassword(nextPassword.trim()), updatedAt: new Date() }).where(eq(users.id, user.id));
     }
-    if (nextEmail !== user.email || nextPassword.trim().length > 0) {
+    if ((nextEmail !== user.email || nextPassword.trim().length > 0) && currentPassword) {
       const { invalidateSessionsForUser } = await import("./session-cache");
       invalidateSessionsForUser(user.id);
     }
     if (user.role === "admin") {
-      const institute: { timezone?: string; currency?: string; currencySymbol?: string } = {};
-      if (typeof body.timezone === "string" && body.timezone.trim()) institute.timezone = body.timezone.trim();
-      if (typeof body.currency === "string" && body.currency.trim()) institute.currency = body.currency.trim();
-      if (typeof body.currencySymbol === "string" && body.currencySymbol.trim()) institute.currencySymbol = body.currencySymbol.trim();
-      if (Object.keys(institute).length) {
-        await this.db.update(institutes).set(institute).where(eq(institutes.tenantId, user.tenantId));
-      }
+      const timezone = typeof body.timezone === "string" ? body.timezone.trim() : "";
+      const currency = typeof body.currency === "string" ? body.currency.trim().toUpperCase() : "";
+      let currencySymbol = typeof body.currencySymbol === "string" ? body.currencySymbol.trim() : "";
+      if (timezone && !timezones.includes(timezone)) throw new BadRequestException("Choose a valid timezone.");
+      if (currency && !currencyByCode(currency)) throw new BadRequestException("Choose a valid currency.");
+      if (currency && !currencySymbol) currencySymbol = currencyByCode(currency)?.symbol ?? "$";
+      const institute: { timezone?: string; currency?: string; currencySymbol?: string; updatedAt: Date } = { updatedAt: new Date() };
+      if (timezone) institute.timezone = timezone;
+      if (currency) institute.currency = currency;
+      if (currencySymbol) institute.currencySymbol = currencySymbol;
+      await this.db.update(institutes).set(institute).where(eq(institutes.tenantId, user.tenantId));
     }
-    return { ok: true, email };
+    return this.getAccount({ ...user, email });
   }
 
   async sendVerification(user: AuthUser) {

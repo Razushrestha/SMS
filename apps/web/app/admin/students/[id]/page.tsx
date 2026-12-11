@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { PageChrome } from "@/components/page-chrome";
@@ -34,14 +33,5 @@ export default function EditStudentPage() {
     );
   }
 
-  return (
-    <PageChrome
-      icon="fa-light fa-user"
-      crumbs={[{ label: "Students", href: "/admin/students" }, { label: student.name || "Edit Student" }]}
-      actions={<Link className="esk-btn-ghost" href="/admin/students">All students</Link>}
-    >
-      <p className="mb-3 text-sm text-[var(--esk-muted)]">The registration number cannot be changed.</p>
-      <StudentForm student={{ ...student, id: params.id }} />
-    </PageChrome>
-  );
+  return <StudentForm student={{ ...student, id: params.id }} />;
 }

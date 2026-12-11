@@ -8,6 +8,7 @@ import { StudentPortal, type StudentPortalData } from "@/components/student-port
 import { api } from "@/lib/api";
 import { contactNepatronixMailto } from "@/lib/support";
 import { canOpen } from "@/lib/roles";
+import { IncomeExpenseChart } from "@/components/income-expense-chart";
 
 type Pair = { allTime: string; thisMonth: string };
 type Bar = { label: string; income: string; expense: string };
@@ -205,7 +206,6 @@ function Classic({
   onSend: () => void;
   onConfirm: (event: FormEvent<HTMLFormElement>) => void;
 }) {
-  const max = Math.max(1, ...(data.months ?? []).flatMap((row) => [Number(row.income), Number(row.expense)]));
   const studentPct = share(data.progress.studentsPresent, data.progress.studentsTotal);
   const staffPct = share(data.progress.staffPresent, data.progress.staffTotal);
   const feePct = data.progress.feesPercent ?? 0;
@@ -268,22 +268,7 @@ function Classic({
           </Panel>
         ) : <div />}
       </div>
-      {data.months ? (
-        <Panel title="Income vs Expense" subtitle="Last 6 months trend">
-          <div className="dm-trend">
-            {data.months.map((row) => (
-              <div key={row.label} className="dm-trend-row">
-                <span>{row.label}</span>
-                <div className="dm-trend-bars">
-                  <div className="dm-trend-income" style={{ width: `${Math.max(4, (Number(row.income) / max) * 100)}%` }} />
-                  <div className="dm-trend-expense" style={{ width: `${Math.max(4, (Number(row.expense) / max) * 100)}%` }} />
-                </div>
-                <small>{money(data.symbol, row.income)} / {money(data.symbol, row.expense)}</small>
-              </div>
-            ))}
-          </div>
-        </Panel>
-      ) : null}
+      {data.months ? <IncomeExpenseChart months={data.months} symbol={data.symbol} /> : null}
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         <Panel title="Class-wise Student Strength" subtitle="Distribution across classes">
           {data.classStrength.length
@@ -306,76 +291,181 @@ function Classic({
         </Panel>
         <Calendar today={data.today} />
       </div>
-      <Alerts data={data} role={role} />
-      <CardAlerts data={data} role={role} />
-      <div className="grid gap-3 sm:grid-cols-2">
-        {canOpen(role, "/admin/plan") && data.subscription ? <SubscriptionPanel plan={data.subscription} /> : null}
-        {canOpen(role, "/admin/sms") && data.smsGateway ? (
-          <Panel title="Free SMS Gateway" subtitle="Send SMS on mobile numbers.">
-            <p className="text-sm">
-              {data.smsGateway.connected
-                ? `${data.smsGateway.handset ?? "Handset"} is paired. Balance ${data.smsGateway.balance}.`
-                : `Message balance ${data.smsGateway.balance}. No handset gateway is connected yet.`}
-            </p>
-            <Link className="mt-2 inline-block text-sm font-semibold text-[var(--esk-purple)]" href="/admin/sms">Open SMS</Link>
-          </Panel>
-        ) : null}
-        {canOpen(role, "/admin/timetable") ? (
-          <Panel title="Desktop tools" subtitle="Timetable, behaviour, and store.">
-            <p className="text-sm">Open the desktop-style school tools from this admin.</p>
-            <Link className="mt-2 inline-block text-sm font-semibold text-[var(--esk-purple)]" href="/admin/timetable">Open the timetable</Link>
-          </Panel>
-        ) : null}
-      </div>
+      <ToolsSix data={data} role={role} />
     </div>
   );
 }
 
-function SubscriptionPanel({
-  plan,
-}: {
-  plan: NonNullable<Dashboard["subscription"]>;
-}) {
-  const tone =
-    plan.blocked || plan.health === "suspended" || plan.health === "cancelled" || plan.health === "expired"
-      ? "text-rose-700"
-      : plan.health === "past_due" || plan.health === "expiring" || plan.nearQuota
-        ? "text-amber-800"
-        : plan.health === "trial"
-          ? "text-sky-800"
-          : "text-[var(--esk-navy)]";
+function ToolsSix({ data, role }: { data: Dashboard; role: string }) {
+  const plan = data.subscription;
+  const planTone =
+    !plan
+      ? ""
+      : plan.blocked || plan.health === "suspended" || plan.health === "cancelled" || plan.health === "expired"
+        ? "warn"
+        : plan.health === "past_due" || plan.health === "expiring" || plan.nearQuota
+          ? "caution"
+          : plan.health === "trial"
+            ? "info"
+            : "";
+  const gpsOpen = canOpen(role, "/admin/gps");
+  const rfidOpen = canOpen(role, "/admin/rfid");
+  const planOpen = canOpen(role, "/admin/plan");
+  const smsOpen = canOpen(role, "/admin/sms");
+  const timeOpen = canOpen(role, "/admin/timetable");
+  const msgOpen = canOpen(role, "/admin/messages");
+
   return (
-    <Panel title="Subscription" subtitle={`${plan.planName} · ${plan.status}`}>
-      <p className={`text-sm ${tone}`}>
-        {plan.message ?? (plan.expiresOn ? `Active through ${plan.expiresOn}.` : "Subscription is healthy.")}
-      </p>
-      {plan.nearQuotaMessage ? <p className="mt-2 text-sm text-amber-800">{plan.nearQuotaMessage}</p> : null}
-      <p className="mt-2 text-sm text-[var(--esk-muted)]">
-        Quotas · readers {plan.readers}/{plan.readerQuota} · cards {plan.cards}/{plan.cardQuota} · vehicles {plan.vehicles}/
-        {plan.vehicleQuota} · SMS {plan.smsBalance}
-      </p>
-      <div className="mt-2 flex flex-wrap gap-3 text-sm font-semibold text-[var(--esk-purple)]">
-        <Link className="underline" href="/admin/plan">
-          Open plan
+    <div className="dm-six">
+      <DashCard
+        icon="fa-light fa-bus"
+        title="Transport alerts"
+        subtitle={data.alerts?.scope === "parent" ? "Your child's stop" : "GPS and parent arrival"}
+        href={gpsOpen ? "/admin/gps" : undefined}
+        link="Open GPS"
+      >
+        {data.alerts?.scope === "parent" ? null : (
+          <p>{data.alerts?.parentSms ? "Parent arrival messages are on." : "Parent arrival messages are off."}</p>
+        )}
+        {data.alerts?.items.length ? (
+          <ul>
+            {data.alerts.items.slice(0, 2).map((item) => (
+              <li key={item.id}>{item.message}</li>
+            ))}
+          </ul>
+        ) : (
+          <p>{data.alerts?.scope === "parent" ? "No arrival at your child's stop." : "No transport alerts."}</p>
+        )}
+      </DashCard>
+
+      <DashCard
+        icon="fa-light fa-id-card"
+        title="Card alerts"
+        subtitle="Blocked or lost RFID taps"
+        href={rfidOpen ? "/admin/rfid" : undefined}
+        link="Open RFID"
+      >
+        {data.cardAlerts?.items.length ? (
+          <ul>
+            {data.cardAlerts.items.slice(0, 2).map((item) => (
+              <li key={item.id}>{item.message}</li>
+            ))}
+          </ul>
+        ) : (
+          <p>No blocked or lost card taps.</p>
+        )}
+      </DashCard>
+
+      <DashCard
+        icon="fa-light fa-crown"
+        title="Subscription"
+        subtitle={plan ? `${plan.planName} · ${plan.status}` : "Plan status"}
+        href={planOpen ? "/admin/plan" : undefined}
+        link="Open plan"
+      >
+        {plan ? (
+          <>
+            <p className={planTone}>
+              {plan.message ?? (plan.expiresOn ? `Active through ${plan.expiresOn}.` : "Subscription is healthy.")}
+            </p>
+            <p>
+              Readers {plan.readers}/{plan.readerQuota} · Cards {plan.cards}/{plan.cardQuota} · Vehicles {plan.vehicles}/
+              {plan.vehicleQuota} · SMS {plan.smsBalance}
+            </p>
+            {plan.blocked || plan.health === "expiring" || plan.health === "past_due" || plan.nearQuota ? (
+              <a
+                href={contactNepatronixMailto({
+                  planHealth: plan.health,
+                  topic: plan.blocked ? "Restore access" : plan.nearQuota ? "Raise quotas" : "Subscription help",
+                })}
+              >
+                Contact NEPATRONIX
+              </a>
+            ) : null}
+          </>
+        ) : (
+          <p>No subscription snapshot for this login.</p>
+        )}
+      </DashCard>
+
+      <DashCard
+        icon="fa-light fa-comment"
+        title="SMS gateway"
+        subtitle="Send SMS on mobile numbers"
+        href={smsOpen ? "/admin/sms" : undefined}
+        link="Open SMS"
+      >
+        {data.smsGateway ? (
+          <p>
+            {data.smsGateway.connected
+              ? `${data.smsGateway.handset ?? "Handset"} is paired. Balance ${data.smsGateway.balance}.`
+              : `Message balance ${data.smsGateway.balance}. No handset gateway is connected yet.`}
+          </p>
+        ) : (
+          <p>SMS is not available on this login.</p>
+        )}
+      </DashCard>
+
+      <DashCard
+        icon="fa-light fa-calendar-days"
+        title="Timetable"
+        subtitle="Periods, rooms, and weekdays"
+        href={timeOpen ? "/admin/timetable" : undefined}
+        link="Open timetable"
+      >
+        <p>Build class and teacher timetables from this admin.</p>
+      </DashCard>
+
+      <DashCard
+        icon="fa-light fa-envelope"
+        title="Messages"
+        subtitle="School inbox and notices"
+        href={msgOpen ? "/admin/messages" : undefined}
+        link="Open messages"
+      >
+        <p>Send notices to staff and families from the school inbox.</p>
+      </DashCard>
+    </div>
+  );
+}
+
+function DashCard({
+  icon,
+  title,
+  subtitle,
+  href,
+  link,
+  children,
+}: {
+  icon: string;
+  title: string;
+  subtitle?: string;
+  href?: string;
+  link?: string;
+  children: ReactNode;
+}) {
+  return (
+    <article className="dm-six-card">
+      <header className="dm-six-head">
+        <span className="dm-six-icon" aria-hidden>
+          <i className={icon} />
+        </span>
+        <div>
+          <h2>{title}</h2>
+          {subtitle ? <p>{subtitle}</p> : null}
+        </div>
+      </header>
+      <div className="dm-six-body">{children}</div>
+      {href && link ? (
+        <Link className="dm-six-link" href={href}>
+          {link}
         </Link>
-        {plan.blocked || plan.health === "expiring" || plan.health === "past_due" || plan.nearQuota ? (
-          <a
-            className="underline"
-            href={contactNepatronixMailto({
-              planHealth: plan.health,
-              topic: plan.blocked ? "Restore access" : plan.nearQuota ? "Raise quotas" : "Subscription help",
-            })}
-          >
-            Contact NEPATRONIX
-          </a>
-        ) : null}
-      </div>
-    </Panel>
+      ) : null}
+    </article>
   );
 }
 
 function NewView({ data, role }: { data: Dashboard; role: string }) {
-  const max = Math.max(1, ...(data.months ?? []).flatMap((row) => [Number(row.income), Number(row.expense)]));
   return (
     <div className="grid gap-4">
       <div className="dm-stat-row">
@@ -395,20 +485,7 @@ function NewView({ data, role }: { data: Dashboard; role: string }) {
         {data.revenue ? <StatCard label="Revenue" href="/admin/accounts/statement" value={`${data.symbol}${data.revenue.thisMonth}`} month={`${data.symbol}${data.revenue.allTime} all time`} icon="fa-light fa-coins" tone="revenue" /> : null}
         {data.profit ? <StatCard label="Profit" href="/admin/accounts" value={`${data.symbol}${data.profit.thisMonth}`} month={`${data.symbol}${data.profit.allTime} all time`} icon="fa-light fa-chart-line" tone="profit" /> : null}
       </div>
-      {data.months ? (
-        <Panel title="Income versus expense, last 6 months">
-          <div className="grid gap-3">
-            {data.months.map((row) => (
-              <div key={row.label}>
-                <p className="text-xs font-semibold text-[var(--esk-muted)]">{row.label}</p>
-                <div className="mt-1 h-2 rounded bg-[var(--esk-purple)]" style={{ width: `${Math.max(4, (Number(row.income) / max) * 100)}%` }} />
-                <div className="mt-1 h-2 rounded bg-[var(--esk-border)]" style={{ width: `${Math.max(4, (Number(row.expense) / max) * 100)}%` }} />
-                <p className="mt-1 text-xs text-[var(--esk-muted)]">Income {data.symbol}{row.income} · Expense {data.symbol}{row.expense}</p>
-              </div>
-            ))}
-          </div>
-        </Panel>
-      ) : null}
+      {data.months ? <IncomeExpenseChart months={data.months} symbol={data.symbol} /> : null}
       {data.fees ? (
         <Panel title="Fee collection">
           <p className="text-sm">Estimation {data.symbol}{data.fees.estimation} · Collected {data.symbol}{data.fees.collections} · Remaining {data.symbol}{data.fees.remainings}</p>
@@ -427,36 +504,8 @@ function NewView({ data, role }: { data: Dashboard; role: string }) {
         <Panel title="Present staff"><p className="text-2xl font-semibold">{data.presentStaff}</p></Panel>
         <Panel title="Birthdays"><Names count={data.birthdays.count} names={data.birthdays.names} empty="No birthdays today." /></Panel>
       </div>
-      {canOpen(role, "/admin/plan") && data.subscription ? <SubscriptionPanel plan={data.subscription} /> : null}
-      <Alerts data={data} role={role} />
-      <CardAlerts data={data} role={role} />
+      <ToolsSix data={data} role={role} />
     </div>
-  );
-}
-
-function Alerts({ data, role }: { data: Dashboard; role: string }) {
-  if (!data.alerts) return null;
-  const parent = data.alerts.scope === "parent";
-  return (
-    <Panel title="Transport alerts">
-      {parent ? null : <p className="text-sm text-[var(--esk-muted)]">{data.alerts.parentSms ? "Parent arrival messages are on." : "Parent arrival messages are off."}</p>}
-      {data.alerts.items.length ? (
-        <ul className="mt-2 text-sm">{data.alerts.items.map((item) => <li key={item.id}>{item.kind} · {item.message}</li>)}</ul>
-      ) : <p className="mt-2 text-sm">{parent ? "No arrival at your child's stop." : "No transport alerts."}</p>}
-      {parent || !canOpen(role, "/admin/gps") ? null : <Link className="mt-2 inline-block text-sm font-semibold text-[var(--esk-purple)]" href="/admin/gps">Open GPS</Link>}
-    </Panel>
-  );
-}
-
-function CardAlerts({ data, role }: { data: Dashboard; role: string }) {
-  if (!data.cardAlerts) return null;
-  return (
-    <Panel title="Card alerts">
-      {data.cardAlerts.items.length ? (
-        <ul className="mt-2 text-sm">{data.cardAlerts.items.map((item) => <li key={item.id}>{item.message}</li>)}</ul>
-      ) : <p className="mt-2 text-sm">No blocked or lost card taps.</p>}
-      {canOpen(role, "/admin/rfid") ? <Link className="mt-2 inline-block text-sm font-semibold text-[var(--esk-purple)]" href="/admin/rfid">Open RFID</Link> : null}
-    </Panel>
   );
 }
 

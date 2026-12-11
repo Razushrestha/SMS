@@ -1,98 +1,196 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { Field, control } from "@/components/auth-card";
-import { FilterCard, PageChrome } from "@/components/page-chrome";
-import { api, type Institute } from "@/lib/api";
+import { FormEvent, useEffect, useMemo, useState } from "react";
+import { PageChrome } from "@/components/page-chrome";
+import { api } from "@/lib/api";
 
-type Student = {
+type Card = {
   id: string;
-  registrationNo: string;
   name: string;
+  registrationNo: string;
   classId: string;
   className: string;
   admissionDate: string;
-  status: string;
+  admissionLabel: string;
   photoUrl: string | null;
+  barcodeDataUrl: string | null;
+  qrDataUrl: string | null;
 };
 
-type Classroom = { id: string; name: string };
+type Settings = {
+  style: "default" | "1" | "2" | "3" | "4";
+  showBarcode: boolean;
+  showQr: boolean;
+  showPhoto: boolean;
+};
 
 const styles = [
-  { id: "default", label: "Default" },
-  { id: "1", label: "Style 1" },
-  { id: "2", label: "Style 2" },
-  { id: "3", label: "Style 3" },
-  { id: "4", label: "Style 4" },
+  { id: "default", label: "Default", icon: "fa-light fa-id-card" },
+  { id: "1", label: "Style 1", icon: "fa-light fa-image" },
+  { id: "2", label: "Style 2", icon: "fa-light fa-image" },
+  { id: "3", label: "Style 3", icon: "fa-light fa-image" },
+  { id: "4", label: "Style 4", icon: "fa-light fa-image" },
 ] as const;
 
-function formatDate(value: string, format: string) {
-  const [year, month, day] = value.slice(0, 10).split("-");
-  if (format === "yyyy-MM-dd") return `${year}-${month}-${day}`;
-  if (format === "dd/MM/yyyy") return `${day}/${month}/${year}`;
-  const named = new Date(Number(year), Number(month) - 1, Number(day)).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
-  return named.replace(/ (\d{4})$/, ", $1");
-}
-
 export default function StudentCardsPage() {
-  const [students, setStudents] = useState<Student[]>([]);
-  const [classes, setClasses] = useState<Classroom[]>([]);
-  const [institute, setInstitute] = useState<Institute | null>(null);
-  const [classId, setClassId] = useState("");
-  const [style, setStyle] = useState<(typeof styles)[number]["id"]>("default");
+  const [cards, setCards] = useState<Card[]>([]);
+  const [settings, setSettings] = useState<Settings>({ style: "default", showBarcode: true, showQr: true, showPhoto: true });
+  const [query, setQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [customizeOpen, setCustomizeOpen] = useState(false);
   const [error, setError] = useState("");
 
+  async function load() {
+    const data = await api<{ settings: Settings; cards: Card[] }>("/students/id-cards");
+    setSettings({
+      style: data.settings.style,
+      showBarcode: data.settings.showBarcode,
+      showQr: data.settings.showQr,
+      showPhoto: data.settings.showPhoto,
+    });
+    setCards(data.cards);
+  }
+
   useEffect(() => {
-    Promise.all([api<Student[]>("/students"), api<Classroom[]>("/classes"), api<{ institute: Institute }>("/institute")])
-      .then(([people, rooms, profile]) => {
-        setStudents(people);
-        setClasses(rooms);
-        setInstitute(profile.institute);
-      })
-      .catch((err: Error) => setError(err.message));
+    load().catch((err: Error) => setError(err.message));
   }, []);
 
-  const cards = students.filter((student) => student.status === "active" && (!classId || student.classId === classId));
+  const visible = useMemo(() => {
+    const text = query.trim().toLowerCase();
+    if (!text) return cards;
+    return cards.filter(
+      (card) =>
+        card.name.toLowerCase().includes(text) ||
+        card.registrationNo.toLowerCase().includes(text) ||
+        card.className.toLowerCase().includes(text),
+    );
+  }, [cards, query]);
+
+  async function saveSettings(partial: Partial<Settings>) {
+    const next = { ...settings, ...partial };
+    setSettings(next);
+    try {
+      const saved = await api<Settings>("/students/id-cards/settings", {
+        method: "PATCH",
+        body: JSON.stringify(next),
+      });
+      setSettings({
+        style: saved.style,
+        showBarcode: saved.showBarcode,
+        showQr: saved.showQr,
+        showPhoto: saved.showPhoto,
+      });
+      if (partial.showBarcode !== undefined || partial.showQr !== undefined || partial.showPhoto !== undefined) {
+        await load();
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save card settings");
+    }
+  }
+
+  async function printCards() {
+    setError("");
+    try {
+      await api("/students/id-cards/print", {
+        method: "POST",
+        body: JSON.stringify({ style: settings.style, cardCount: visible.length }),
+      });
+    } catch {
+      /* still print even if the log fails */
+    }
+    window.print();
+  }
+
+  function onSearch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSearchOpen(false);
+  }
 
   return (
     <PageChrome
-      icon="fa-light fa-id-card"
+      icon="fa-solid fa-graduation-cap"
       crumbs={[{ label: "Students", href: "/admin/students" }, { label: "ID Cards" }]}
-      actions={<Link className="esk-btn-ghost print:hidden" href="/admin/students">Students</Link>}
+      actions={
+        <Link className="sid-back print:hidden" href="/admin/students">
+          ← Back
+        </Link>
+      }
     >
-      <p className="mb-3 text-sm text-[var(--esk-muted)] print:hidden">Inactive students are left off the cards. Customize stays locked.</p>
-      {error ? <p className="mb-3 text-sm text-red-600 print:hidden">{error}</p> : null}
-      <div className="print:hidden">
-        <FilterCard>
-          <Field label="Class">
-            <select className={control} value={classId} onChange={(event) => setClassId(event.target.value)}>
-              <option value="">All classes</option>
-              {classes.map((room) => <option key={room.id} value={room.id}>{room.name}</option>)}
-            </select>
-          </Field>
-          <Field label="Style">
-            <select className={control} value={style} onChange={(event) => setStyle(event.target.value as (typeof styles)[number]["id"])}>
-              {styles.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-            </select>
-          </Field>
-          <button className="esk-btn-ghost mb-1 opacity-60" disabled type="button">Customize is locked</button>
-          <button className="esk-btn-primary mb-1" onClick={() => window.print()} type="button"><i className="fa-light fa-print" /> Print</button>
-        </FilterCard>
+      {error ? <p className="al-error print:hidden">{error}</p> : null}
+
+      <div className="sid-toolbar print:hidden">
+        <div className="sid-styles">
+          {styles.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={settings.style === item.id ? "on" : ""}
+              onClick={() => void saveSettings({ style: item.id })}
+            >
+              <i className={item.icon} /> {item.label}
+            </button>
+          ))}
+        </div>
+        <div className="sid-tools">
+          <button type="button" onClick={() => { setSearchOpen((open) => !open); setCustomizeOpen(false); }}>
+            <i className="fa-light fa-magnifying-glass" /> Search
+          </button>
+          <button type="button" onClick={() => void printCards()}>
+            <i className="fa-light fa-print" /> Print
+          </button>
+          <button type="button" onClick={() => { setCustomizeOpen((open) => !open); setSearchOpen(false); }}>
+            <i className="fa-light fa-sliders" /> Customize
+          </button>
+        </div>
       </div>
-      {cards.length === 0 ? <p className="mb-3 text-sm text-[var(--esk-muted)]">No active students in this class.</p> : null}
-      <div className={`esk-id-grid ${style === "4" ? "cols-3" : "cols-2"}`}>
-        {cards.map((student) => (
-          <article key={student.id} className="esk-id-card" data-style={style}>
-            <div className="esk-id-top">
-              {student.photoUrl ? <img alt="" className="photo" src={student.photoUrl} /> : <i className="fa-light fa-user text-xl text-[var(--esk-purple)]" />}
-              {institute?.logoUrl ? <img alt="" className="logo" src={institute.logoUrl} /> : null}
-              <p className="esk-id-muted">{institute?.name}</p>
+
+      {searchOpen ? (
+        <form className="sid-panel print:hidden" onSubmit={onSearch}>
+          <input
+            autoFocus
+            value={query}
+            placeholder="Search by name, ID, or class"
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </form>
+      ) : null}
+
+      {customizeOpen ? (
+        <div className="sid-panel print:hidden">
+          <label><input type="checkbox" checked={settings.showPhoto} onChange={(event) => void saveSettings({ showPhoto: event.target.checked })} /> Show photo</label>
+          <label><input type="checkbox" checked={settings.showBarcode} onChange={(event) => void saveSettings({ showBarcode: event.target.checked })} /> Show barcode</label>
+          <label><input type="checkbox" checked={settings.showQr} onChange={(event) => void saveSettings({ showQr: event.target.checked })} /> Show QR code</label>
+        </div>
+      ) : null}
+
+      {visible.length === 0 ? (
+        <p className="mb-3 text-sm text-[var(--esk-muted)] print:hidden">No active students match this search.</p>
+      ) : null}
+
+      <div className="sid-grid">
+        {visible.map((card) => (
+          <article key={card.id} className={`sid-card sid-${settings.style}`}>
+            <div className="sid-photo">
+              {settings.showPhoto && card.photoUrl ? (
+                <img src={card.photoUrl} alt="" />
+              ) : (
+                <span className="sid-avatar"><i className="fa-solid fa-user" /></span>
+              )}
             </div>
-            <h2>{student.name}</h2>
-            <p>ID {student.registrationNo}</p>
-            <p>{student.className}</p>
-            <p>Admitted {institute ? formatDate(student.admissionDate, institute.dateFormat) : student.admissionDate}</p>
+            {settings.showBarcode && card.barcodeDataUrl ? (
+              <img className="sid-barcode" src={card.barcodeDataUrl} alt="" />
+            ) : null}
+            <h2>{card.name}</h2>
+            <div className="sid-foot">
+              <div>
+                <p className="sid-role"><i className="fa-solid fa-graduation-cap" /> Student</p>
+                <p>ID → <strong>{card.registrationNo}</strong></p>
+                <p>Class → <strong>{card.className}</strong></p>
+                <p>DOA → <strong>{card.admissionLabel}</strong></p>
+              </div>
+              {settings.showQr && card.qrDataUrl ? <img className="sid-qr" src={card.qrDataUrl} alt="" /> : null}
+            </div>
           </article>
         ))}
       </div>

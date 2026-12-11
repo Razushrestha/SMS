@@ -2,13 +2,29 @@
 
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
-import { Field, control } from "@/components/auth-card";
 import { ChildPicker } from "@/components/child-picker";
-import { FilterCard, PageChrome, StudentPanelHead } from "@/components/page-chrome";
+import { PageChrome, StudentPanelHead } from "@/components/page-chrome";
 import { api } from "@/lib/api";
 import { usePortalStudent } from "@/lib/portal-student";
 
+type ExamRow = { id: string; name: string; startDate: string; endDate: string };
+type ClassRow = { id: string; name: string };
+type Hit = { id: string; name: string; registrationNo: string; className: string };
+type ClassReport = {
+  className: string;
+  exam: { id: string; name: string } | null;
+  exams: string[];
+  students: Array<{
+    registrationNo: string;
+    name: string;
+    overallPercent: number | null;
+    grade: string;
+    exams: Array<{ name: string; percent: number | null; grade: string | null; status: string | null }>;
+  }>;
+  message: string | null;
+};
 type Card = {
+  exam?: { id: string; name: string } | null;
   student: { registrationNo: string; name: string; className: string; dateOfBirth: string | null; gender: string | null; admissionDate: string };
   attendance: string;
   affective: { label: string; traits: Array<{ name: string; rating: number | null }> };
@@ -27,6 +43,16 @@ type Card = {
 export default function ReportCardPage() {
   const { ready, isPortal: isStudent, isParent, me, children, setMe, error: portalError } = usePortalStudent();
   const [card, setCard] = useState<Card | null>(null);
+  const [classReport, setClassReport] = useState<ClassReport | null>(null);
+  const [exams, setExams] = useState<ExamRow[]>([]);
+  const [classes, setClasses] = useState<ClassRow[]>([]);
+  const [mode, setMode] = useState<"student" | "class">("student");
+  const [examId, setExamId] = useState("");
+  const [classId, setClassId] = useState("");
+  const [query, setQuery] = useState("");
+  const [hits, setHits] = useState<Hit[]>([]);
+  const [picked, setPicked] = useState<Hit | null>(null);
+  const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -37,25 +63,61 @@ export default function ReportCardPage() {
       .catch((err: Error) => setError(err.message));
   }, [ready, isStudent, me]);
 
-  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+  useEffect(() => {
+    if (!ready || isStudent) return;
+    Promise.all([api<ExamRow[]>("/learning/exams"), api<ClassRow[]>("/classes")])
+      .then(([examRows, rooms]) => {
+        setExams(examRows);
+        setClasses(rooms);
+      })
+      .catch((err: Error) => setError(err.message));
+  }, [ready, isStudent]);
+
+  useEffect(() => {
+    if (isStudent || picked) return;
+    const text = query.trim();
+    if (text.length < 2) {
+      setHits([]);
+      return;
+    }
+    const handle = window.setTimeout(() => {
+      api<Hit[]>(`/students/lookup?q=${encodeURIComponent(text)}`)
+        .then(setHits)
+        .catch(() => setHits([]));
+    }, 200);
+    return () => window.clearTimeout(handle);
+  }, [query, picked, isStudent]);
+
+  async function generate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const registration = String(new FormData(event.currentTarget).get("registration"));
     setError("");
+    setPending(true);
+    setCard(null);
+    setClassReport(null);
     try {
-      setCard(await api<Card>(`/learning/report-cards?registration=${encodeURIComponent(registration)}`));
+      if (!examId) throw new Error("Select an exam");
+      if (mode === "student") {
+        const registration = picked?.registrationNo || query.trim();
+        if (!registration) throw new Error("Search and select a student");
+        setCard(await api<Card>(`/learning/report-cards?registration=${encodeURIComponent(registration)}&examId=${encodeURIComponent(examId)}`));
+      } else {
+        if (!classId) throw new Error("Select a class");
+        setClassReport(await api<ClassReport>(`/learning/progress?classId=${encodeURIComponent(classId)}&examId=${encodeURIComponent(examId)}`));
+      }
     } catch (err) {
-      setCard(null);
-      setError(err instanceof Error ? err.message : "Student not found.");
+      setError(err instanceof Error ? err.message : "Could not generate the result card");
+    } finally {
+      setPending(false);
     }
   }
 
   return (
     <PageChrome
       icon="fa-light fa-file-lines"
-      crumbs={isStudent ? [{ label: isParent ? "Report Card" : "My Report Card" }] : [{ label: "Reports", href: "/admin/reports" }, { label: "Report Card" }]}
+      crumbs={isStudent ? [{ label: isParent ? "Report Card" : "My Report Card" }] : [{ label: "Exams", href: "/admin/exams" }, { label: "Result Card" }]}
       actions={
         <div className="flex flex-wrap gap-2 print:hidden">
-          {card ? <button className="esk-btn-primary" type="button" onClick={() => window.print()}><i className="fa-light fa-print" /> Print</button> : null}
+          {card || classReport ? <button className="esk-btn-primary" type="button" onClick={() => window.print()}><i className="fa-light fa-print" /> Print</button> : null}
           {isStudent ? null : <Link className="esk-btn-ghost" href="/admin/report-cards/progress">Progress report</Link>}
         </div>
       }
@@ -67,20 +129,87 @@ export default function ReportCardPage() {
             {isParent ? <ChildPicker options={children} selected={me} onSelect={setMe} /> : null}
           </>
         ) : (
-          <FilterCard>
-            <form className="contents" onSubmit={onSubmit}>
-              <Field label="Registration"><input className={control} name="registration" defaultValue="1" required /></Field>
-              <button className="esk-btn-primary mb-1" type="submit"><i className="fa-light fa-file-lines" /> Open</button>
-            </form>
-          </FilterCard>
+          <form className="rc-gen" onSubmit={generate}>
+            <div className="rc-tabs" role="tablist">
+              <button type="button" className={mode === "student" ? "on" : ""} onClick={() => setMode("student")}>
+                <i className="fa-light fa-user" /> Student Wise
+              </button>
+              <button type="button" className={mode === "class" ? "on" : ""} onClick={() => setMode("class")}>
+                <i className="fa-light fa-users" /> Class Wise
+              </button>
+            </div>
+            <header className="rc-gen-head">
+              <span>1</span>
+              <h1>{mode === "student" ? "Generate Student Result Card" : "Generate Class Result Card"}</h1>
+            </header>
+            <label className="rc-field">
+              <span>Select exam</span>
+              <select value={examId} onChange={(event) => setExamId(event.target.value)} required>
+                <option value="">Select Exam</option>
+                {exams.map((exam) => (
+                  <option key={exam.id} value={exam.id}>
+                    {exam.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {mode === "student" ? (
+              <label className="rc-field">
+                <span>Search student</span>
+                <input
+                  value={picked ? `${picked.name} · ${picked.registrationNo}` : query}
+                  onChange={(event) => {
+                    setPicked(null);
+                    setQuery(event.target.value);
+                  }}
+                  placeholder="Type student name or registration number"
+                  required
+                />
+                {hits.length && !picked ? (
+                  <div className="rc-hits">
+                    {hits.map((hit) => (
+                      <button
+                        key={hit.id}
+                        type="button"
+                        onClick={() => {
+                          setPicked(hit);
+                          setQuery(`${hit.name} · ${hit.registrationNo}`);
+                          setHits([]);
+                        }}
+                      >
+                        {hit.name} · {hit.registrationNo} · {hit.className}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </label>
+            ) : (
+              <label className="rc-field">
+                <span>Select class</span>
+                <select value={classId} onChange={(event) => setClassId(event.target.value)} required>
+                  <option value="">Select Class</option>
+                  {classes.map((room) => (
+                    <option key={room.id} value={room.id}>
+                      {room.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {error ? <p className="rc-error">{error}</p> : null}
+            <button className="rc-go" disabled={pending} type="submit">
+              <i className="fa-light fa-file-lines" /> {pending ? "Generating…" : "Generate Result Card"}
+            </button>
+          </form>
         )}
-        {error || portalError ? <p className="mb-3 text-sm text-red-600">{error || portalError}</p> : null}
+        {isStudent && (error || portalError) ? <p className="mb-3 text-sm text-red-600">{error || portalError}</p> : null}
       </div>
       {card ? (
         <article className="esk-rc mx-auto mt-2 max-w-4xl">
           <div className="esk-rc-hero">
             <div>
               <h2>{card.student.name}</h2>
+              {card.exam ? <p>{card.exam.name}</p> : null}
               <p>Reg: {card.student.registrationNo} · Class: {card.student.className}</p>
               <p>
                 {card.student.dateOfBirth ? `DOB: ${card.student.dateOfBirth}` : "DOB: —"}
@@ -187,6 +316,47 @@ export default function ReportCardPage() {
           {card.unmarkedSections.length ? (
             <p className="mt-4 text-xs text-[var(--esk-muted)]">Not rated: {card.unmarkedSections.join(", ")}</p>
           ) : null}
+        </article>
+      ) : classReport ? (
+        <article className="esk-rc mx-auto mt-4 max-w-5xl">
+          <div className="esk-rc-hero">
+            <div>
+              <h2>{classReport.className}</h2>
+              <p>{classReport.exam?.name ?? "All exams"} · {classReport.students.length} students</p>
+            </div>
+          </div>
+          {classReport.message ? (
+            <p className="p-4 text-sm text-[var(--esk-muted)]">{classReport.message}</p>
+          ) : (
+            <section className="esk-rc-section">
+              <table className="esk-rc-table">
+                <thead>
+                  <tr>
+                    <th>Reg</th>
+                    <th>Name</th>
+                    {classReport.exams.map((name) => (
+                      <th key={name}>{name}</th>
+                    ))}
+                    <th>Overall</th>
+                    <th>Grade</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {classReport.students.map((student) => (
+                    <tr key={student.registrationNo}>
+                      <td>{student.registrationNo}</td>
+                      <td>{student.name}</td>
+                      {student.exams.map((exam) => (
+                        <td key={exam.name}>{exam.percent ?? "—"}{exam.percent !== null ? "%" : ""}</td>
+                      ))}
+                      <td>{student.overallPercent ?? "—"}{student.overallPercent !== null ? "%" : ""}</td>
+                      <td>{student.grade}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
+          )}
         </article>
       ) : isStudent && ready ? (
         <p className="text-sm text-[var(--esk-muted)]">Loading your report card…</p>

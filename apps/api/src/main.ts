@@ -13,8 +13,8 @@ async function bootstrap() {
   if (process.env.TRUST_PROXY === "1" || process.env.NODE_ENV === "production") {
     app.set("trust proxy", 1);
   }
-  app.useBodyParser("json", { limit: "2mb" });
-  app.useBodyParser("urlencoded", { extended: true, limit: "2mb" });
+  app.useBodyParser("json", { limit: "140mb" });
+  app.useBodyParser("urlencoded", { extended: true, limit: "140mb" });
   app.setGlobalPrefix("api");
   app.use(cookieParser());
   const origins = (process.env.WEB_ORIGIN ?? "http://localhost:3000")

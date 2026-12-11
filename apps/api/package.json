@@ -3,7 +3,7 @@
   "version": "0.0.1",
   "private": true,
   "scripts": {
-    "dev": "tsc -p tsconfig.json && npx concurrently \"tsc -w -p tsconfig.json --preserveWatchOutput\" \"node --watch dist/main.js\"",
+    "dev": "npm run build -w @nepatronix/db && tsc -p tsconfig.json && npx concurrently \"tsc -w -p tsconfig.json --preserveWatchOutput\" \"node --watch dist/main.js\"",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/main.js"
   },

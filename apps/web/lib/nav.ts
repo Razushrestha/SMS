@@ -26,7 +26,7 @@ export const nav: NavItem[] = [
     icon: "fa-light fa-pencil-ruler",
     children: [
       { label: "All Classes", href: "/admin/classes" },
-      { label: "New Class", href: "/admin/classes" },
+      { label: "New Class", href: "/admin/classes?new=1" },
     ],
   },
   {
@@ -42,13 +42,13 @@ export const nav: NavItem[] = [
     icon: "fa-light fa-user",
     children: [
       { label: "All Students", href: "/admin/students" },
-      { label: "Add New", href: "/admin/students/new" },
+      { label: "Admission Form", href: "/admin/students/new" },
       { label: "Manage Families", href: "/admin/families" },
       { label: "Active / Inactive", href: "/admin/students/status" },
       { label: "Admission Letter", href: "/admin/students/letter" },
       { label: "Student ID Cards", href: "/admin/students/cards" },
       { label: "Print Basic List", href: "/admin/students/list" },
-      { label: "Manage Login", href: "/admin/students/login" },
+      { label: "Student Login Credentials", href: "/admin/students/login" },
       { label: "Promote Students", href: "/admin/students/promote" },
       { label: "Students info report", href: "/admin/students/report" },
       { label: "Parents info report", href: "/admin/students/contacts" },

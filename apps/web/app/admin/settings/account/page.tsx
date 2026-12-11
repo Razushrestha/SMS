@@ -3,100 +3,107 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { FormEvent, useEffect, useState } from "react";
-import { Field, control } from "@/components/auth-card";
 import { PageChrome, StudentPanelHead } from "@/components/page-chrome";
-import { api, type Institute } from "@/lib/api";
+import { api } from "@/lib/api";
+
+type Currency = { code: string; name: string; symbol: string };
+type Account = {
+  user: { name: string; email: string; role: string };
+  institute: { name: string; logoUrl: string | null; timezone: string; currency: string; currencySymbol: string } | null;
+  subscription: { planName: string; status: string; billingInterval: string; expiresOn: string | null } | null;
+  options: { timezones: string[]; currencies: Currency[] };
+};
+
+function formatExpiry(value: string | null) {
+  if (!value) return "No expiry set";
+  const date = new Date(`${value}T00:00:00Z`);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" }).format(date);
+}
+
+function billingLabel(value: string | null | undefined) {
+  const key = (value ?? "yearly").toLowerCase();
+  if (key === "trial") return "TRIAL";
+  if (key === "monthly") return "MONTHLY";
+  return "YEARLY";
+}
 
 export default function AccountPage() {
   const router = useRouter();
-  const [role, setRole] = useState<string>("admin");
+  const [account, setAccount] = useState<Account | null>(null);
   const [email, setEmail] = useState("");
-  const [name, setName] = useState("");
-  const [institute, setInstitute] = useState<Institute | null>(null);
+  const [password, setPassword] = useState("");
+  const [timezone, setTimezone] = useState("Asia/Kathmandu");
+  const [currency, setCurrency] = useState("USD");
+  const [symbol, setSymbol] = useState("$");
+  const [showPassword, setShowPassword] = useState(false);
+  const [showPreviewPassword, setShowPreviewPassword] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteName, setDeleteName] = useState("");
+  const [deletePassword, setDeletePassword] = useState("");
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
+  const [pending, setPending] = useState(false);
 
   useEffect(() => {
-    Promise.all([api<{ user: { email: string; name: string; role: string } }>("/auth/me"), api<{ institute: Institute }>("/institute")])
-      .then(([session, profile]) => {
-        setEmail(session.user.email);
-        setName(session.user.name);
-        setRole(session.user.role);
-        setInstitute(profile.institute);
+    api<Account>("/auth/account")
+      .then((data) => {
+        setAccount(data);
+        setEmail(data.user.email);
+        if (data.institute) {
+          setTimezone(data.institute.timezone);
+          setCurrency(data.institute.currency);
+          setSymbol(data.institute.currencySymbol);
+        }
       })
       .catch((err: Error) => setError(err.message));
   }, []);
 
+  const role = account?.user.role ?? "admin";
   const isAdmin = role === "admin";
   const isPortal = role === "student" || role === "parent" || role === "employee" || role === "principal" || role === "teacher" || role === "accountant" || role === "store_manager";
+  const institute = account?.institute;
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const data = new FormData(event.currentTarget);
     setError("");
     setNote("");
+    setPending(true);
     try {
-      const body: Record<string, unknown> = {
-        email: data.get("email"),
-        currentPassword: data.get("currentPassword"),
-        newPassword: data.get("newPassword"),
-      };
-      if (isAdmin) {
-        body.timezone = data.get("timezone");
-        body.currency = data.get("currency");
-        body.currencySymbol = data.get("currencySymbol");
-      }
-      const saved = await api<{ email: string }>("/auth/account", {
+      const saved = await api<Account>("/auth/account", {
         method: "PATCH",
-        body: JSON.stringify(body),
+        body: JSON.stringify({
+          email,
+          password: password.trim() ? password : undefined,
+          timezone,
+          currency,
+          currencySymbol: symbol,
+        }),
       });
-      setEmail(saved.email);
+      setAccount(saved);
+      setEmail(saved.user.email);
+      if (saved.institute) {
+        setTimezone(saved.institute.timezone);
+        setCurrency(saved.institute.currency);
+        setSymbol(saved.institute.currencySymbol);
+      }
+      setPassword("");
       setNote("Account saved.");
-      event.currentTarget.querySelectorAll<HTMLInputElement>("input[type=password]").forEach((input) => {
-        input.value = "";
-      });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save the account");
-    }
-  }
-
-  async function exportLocations() {
-    setError("");
-    setNote("");
-    try {
-      const file = await api<{ filename: string; csv: string; truncated?: boolean }>("/gps/export");
-      const link = document.createElement("a");
-      link.href = URL.createObjectURL(new Blob([file.csv], { type: "text/csv" }));
-      link.download = file.filename;
-      link.click();
-      setNote(file.truncated ? "Exported the newest 10,000 location points." : "Location history exported.");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not export locations");
-    }
-  }
-
-  async function clearLocations() {
-    if (!confirm("Delete stored location points? Students, fees, and trips stay.")) return;
-    setError("");
-    setNote("");
-    try {
-      const result = await api<{ deleted: number }>("/gps/locations", { method: "DELETE" });
-      setNote(`Deleted ${result.deleted} location points.`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not delete locations");
+    } finally {
+      setPending(false);
     }
   }
 
   async function remove(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = event.currentTarget;
-    const data = new FormData(form);
     if (!confirm("Delete this institute and all of its data?")) return;
     setError("");
     try {
       await api("/auth/account", {
         method: "DELETE",
-        body: JSON.stringify({ instituteName: data.get("instituteName"), password: data.get("password") }),
+        body: JSON.stringify({ instituteName: deleteName, password: deletePassword }),
       });
       router.push("/login");
     } catch (err) {
@@ -104,7 +111,7 @@ export default function AccountPage() {
     }
   }
 
-  if (!institute) {
+  if (!account || !institute) {
     return (
       <PageChrome icon="fa-light fa-user-gear" crumbs={[{ label: "Account Settings" }]}>
         <p className="text-sm text-[var(--esk-muted)]">{error || "Loading account…"}</p>
@@ -112,54 +119,166 @@ export default function AccountPage() {
     );
   }
 
+  const timezones = account.options.timezones.includes(timezone) ? account.options.timezones : [timezone, ...account.options.timezones];
+  const currencies = account.options.currencies.some((item) => item.code === currency)
+    ? account.options.currencies
+    : [{ code: currency, name: currency, symbol }, ...account.options.currencies];
+
   return (
     <PageChrome
       icon="fa-light fa-user-gear"
       crumbs={isAdmin ? [{ label: "General Settings", href: "/admin/settings/institute" }, { label: "Account" }] : [{ label: "Account Settings" }]}
       actions={isAdmin ? <Link className="esk-btn-ghost" href="/admin/settings/institute">Institute profile</Link> : undefined}
     >
-      {isPortal ? <StudentPanelHead title="Account Settings" hint={`${name} · ${institute.name}`} /> : null}
-      {!isPortal ? <p className="mb-3 text-sm text-[var(--esk-muted)]">Email and password belong to this login. Timezone and currency belong to {institute.name}.</p> : null}
-      <div className="grid max-w-3xl gap-4">
-        <form className="esk-panel" onSubmit={save}>
-          <h2>{isAdmin ? "Login & currency" : "Login"}</h2>
-          <div className="mt-3">
-            <Field label={isPortal ? "Email / Username" : "Email"}>
-              <input className={control} name="email" type="text" defaultValue={email} required />
-            </Field>
-            <Field label="Current password"><input className={control} name="currentPassword" type="password" autoComplete="current-password" /></Field>
-            <Field label="New password"><input className={control} name="newPassword" type="password" autoComplete="new-password" /></Field>
-            {isAdmin ? (
-              <div className="grid gap-4 sm:grid-cols-3">
-                <Field label="Timezone"><input className={control} name="timezone" defaultValue={institute.timezone} required /></Field>
-                <Field label="Currency"><input className={control} name="currency" defaultValue={institute.currency} required /></Field>
-                <Field label="Symbol"><input className={control} name="currencySymbol" defaultValue={institute.currencySymbol} required /></Field>
+      {isPortal ? <StudentPanelHead title="Account Settings" hint={`${account.user.name} · ${institute.name}`} /> : null}
+      <div className="ac-grid">
+        <form className="ac-card" onSubmit={save}>
+          <header className="ac-title">
+            <i className="fa-light fa-pen-to-square" />
+            <h1>Edit Account</h1>
+          </header>
+          <div className="ac-fields">
+            <label className="ac-field">
+              <span>
+                Username / Email <em>*</em>
+              </span>
+              <input value={email} onChange={(event) => setEmail(event.target.value)} required autoComplete="username" />
+            </label>
+            <label className="ac-field">
+              <span>
+                Password <em>*</em>
+              </span>
+              <div className="ac-pass">
+                <input
+                  type={showPassword ? "text" : "password"}
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  placeholder="••••••••"
+                  autoComplete="new-password"
+                />
+                <button type="button" aria-label={showPassword ? "Hide password" : "Show password"} onClick={() => setShowPassword((value) => !value)}>
+                  <i className={`fa-light ${showPassword ? "fa-eye-slash" : "fa-eye"}`} />
+                </button>
               </div>
+            </label>
+            {isAdmin ? (
+              <>
+                <label className="ac-field">
+                  <span>
+                    Time zone <em>*</em>
+                  </span>
+                  <select value={timezone} onChange={(event) => setTimezone(event.target.value)} required>
+                    {timezones.map((item) => (
+                      <option key={item} value={item}>
+                        {item}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="ac-field">
+                  <span>
+                    Currency <em>*</em>
+                  </span>
+                  <select
+                    value={currency}
+                    onChange={(event) => {
+                      const next = event.target.value;
+                      setCurrency(next);
+                      const match = currencies.find((item) => item.code === next);
+                      if (match) setSymbol(match.symbol);
+                    }}
+                    required
+                  >
+                    {currencies.map((item) => (
+                      <option key={item.code} value={item.code}>
+                        {item.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="ac-field ac-symbol">
+                  <span>Currency symbol</span>
+                  <input value={symbol} onChange={(event) => setSymbol(event.target.value)} />
+                </label>
+              </>
             ) : null}
-            {note ? <p className="mb-3 text-sm text-[var(--esk-purple)]">{note}</p> : null}
-            <button className="esk-btn-primary" type="submit"><i className="fa-light fa-check" /> Save account</button>
           </div>
+          {note ? <p className="ac-note ok">{note}</p> : null}
+          {error ? <p className="ac-note err">{error}</p> : null}
+          <button className="ac-save" disabled={pending} type="submit">
+            <i className="fa-light fa-check" /> {pending ? "Updating…" : "Update Settings"}
+          </button>
         </form>
-        {error ? <p className="text-sm text-red-600">{error}</p> : null}
-        {isAdmin ? (
-          <>
-            <div className="esk-panel">
-              <h2>Location history</h2>
-              <p className="mt-1 text-sm text-[var(--esk-muted)]">Export or delete stored GPS points for {institute.name}. Students, fees, trips, and the route stay.</p>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <button className="esk-btn-primary" onClick={() => void exportLocations()} type="button"><i className="fa-light fa-download" /> Export locations</button>
-                <button className="esk-btn-ghost text-red-600" onClick={() => void clearLocations()} type="button">Delete locations</button>
+
+        <aside className="ac-card ac-preview">
+          <div className="ac-school">
+            {institute.logoUrl ? <img src={institute.logoUrl} alt="" /> : <div className="ac-logo-ph">YOUR<br />LOGO<br />HERE</div>}
+            <h2>{institute.name}</h2>
+          </div>
+          <div className="ac-details">
+            <div className="ac-person">
+              <span className="ac-avatar">
+                <i className="fa-light fa-user" />
+              </span>
+              <div>
+                <strong>Account Details</strong>
+                <p>{email}</p>
               </div>
             </div>
-            <form className="esk-panel" onSubmit={remove}>
-              <h2>Delete account</h2>
-              <p className="mt-1 text-sm text-[var(--esk-muted)]">This removes {institute.name} and its students, staff, fees, attendance, cards, and locations. Type the institute name to confirm.</p>
-              <Field label="Institute name"><input className={control} name="instituteName" required /></Field>
-              <Field label="Password"><input className={control} name="password" type="password" required /></Field>
-              <button className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white" type="submit">Delete account</button>
-            </form>
-          </>
-        ) : null}
+            <div className="ac-row">
+              <i className="fa-light fa-envelope" />
+              <div>
+                <span>Username</span>
+                <strong>{email}</strong>
+              </div>
+            </div>
+            <div className="ac-row">
+              <i className="fa-light fa-lock" />
+              <div>
+                <span>Password</span>
+                <strong>{showPreviewPassword ? password || "Hidden" : "••••••••"}</strong>
+              </div>
+              <button type="button" onClick={() => setShowPreviewPassword((value) => !value)} aria-label="Toggle password">
+                <i className={`fa-light ${showPreviewPassword ? "fa-eye-slash" : "fa-eye"}`} />
+              </button>
+            </div>
+            <div className="ac-row">
+              <i className="fa-light fa-diagram-project" />
+              <div>
+                <span>Subscription</span>
+                <strong>{billingLabel(account.subscription?.billingInterval ?? account.subscription?.status)}</strong>
+              </div>
+            </div>
+            <div className="ac-row">
+              <i className="fa-light fa-calendar" />
+              <div>
+                <span>Expiry</span>
+                <strong>{formatExpiry(account.subscription?.expiresOn ?? null)}</strong>
+              </div>
+            </div>
+          </div>
+          {isAdmin ? (
+            deleteOpen ? (
+              <form className="ac-delete-form" onSubmit={remove}>
+                <p>Type the institute name and password to delete {institute.name}.</p>
+                <input value={deleteName} onChange={(event) => setDeleteName(event.target.value)} placeholder="Institute name" required />
+                <input type="password" value={deletePassword} onChange={(event) => setDeletePassword(event.target.value)} placeholder="Password" required />
+                <div className="ac-delete-actions">
+                  <button type="button" onClick={() => setDeleteOpen(false)}>
+                    Cancel
+                  </button>
+                  <button className="ac-delete" type="submit">
+                    Delete Account
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <button className="ac-delete" type="button" onClick={() => setDeleteOpen(true)}>
+                <i className="fa-light fa-trash-can" /> Delete Account
+              </button>
+            )
+          ) : null}
+        </aside>
       </div>
     </PageChrome>
   );

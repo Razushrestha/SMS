@@ -98,6 +98,10 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
     function loadTheme() {
       api<Preferences>("/institute/preferences").then(setTheme).catch(() => undefined);
     }
+    function previewTheme(event: Event) {
+      const detail = (event as CustomEvent<Partial<Preferences>>).detail;
+      if (detail) setTheme((current) => ({ ...current, ...detail }));
+    }
     loadTheme();
     api<{ institute: { logoUrl: string | null } }>("/institute")
       .then((data) => {
@@ -106,7 +110,11 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
       })
       .catch(() => undefined);
     window.addEventListener("school-preferences", loadTheme);
-    return () => window.removeEventListener("school-preferences", loadTheme);
+    window.addEventListener("school-theme-preview", previewTheme);
+    return () => {
+      window.removeEventListener("school-preferences", loadTheme);
+      window.removeEventListener("school-theme-preview", previewTheme);
+    };
   }, [router, pathname]);
 
   useEffect(() => {
@@ -157,6 +165,14 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   const isParent = parentPortalRoles.has(user.role);
   const staffPortal = staffPortalRoles.has(user.role) || isStudent || isParent;
   const canSearch = canOpen(user.role, "/admin/students") && !isStudent && !isParent;
+  const planNotice = user.subscription?.message && user.subscription.health !== "ok" ? user.subscription : null;
+  const planTone = !planNotice
+    ? ""
+    : planNotice.blocked
+      ? "blocked"
+      : planNotice.health === "past_due" || planNotice.health === "expiring"
+        ? "warn"
+        : "trial";
 
   function isOpen(item: NavItem) {
     if (openMenus.includes(item.label)) return true;
@@ -164,8 +180,15 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <div className={`esk-shell${staffPortal ? " staff-portal" : ""}`} dir={theme.direction === "rtl" ? "rtl" : "ltr"}>
-      <header className="esk-header">
+    <div
+      className={`esk-shell${staffPortal ? " staff-portal" : ""}${planNotice ? " has-plan-nav" : ""}`}
+      dir={theme.direction === "rtl" ? "rtl" : "ltr"}
+      data-sidebar={theme.sidebar}
+      data-header={theme.header}
+      data-active={theme.activeColor}
+    >
+      <header className="esk-chrome">
+      <div className="esk-header">
         <div className="esk-header-left">
           <button className="esk-header-btn" type="button" aria-label="Menu" onClick={() => setSidebarOpen((open) => !open)}>
             <i className="fa-duotone fa-solid fa-bars" />
@@ -285,6 +308,26 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             ) : null}
           </div>
         </div>
+      </div>
+      {planNotice ? (
+        <div className={`esk-plan-nav esk-plan-nav-${planTone}`}>
+          <p>{planNotice.message}</p>
+          <div className="esk-plan-nav-links">
+            {canOpen(user.role, "/admin/plan") ? (
+              <Link href="/admin/plan">View plan</Link>
+            ) : null}
+            <a
+              href={contactNepatronixMailto({
+                schoolName: user.instituteName,
+                planHealth: planNotice.health,
+                topic: planNotice.blocked ? "Restore access" : "Subscription help",
+              })}
+            >
+              Contact NEPATRONIX
+            </a>
+          </div>
+        </div>
+      ) : null}
       </header>
 
       <div className="esk-body">
@@ -353,38 +396,6 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
           {user.supportSession ? (
             <div className="mx-5 mt-3 rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-sm text-violet-950">
               Support session — you are signed in as {user.email} via a NEPATRONIX platform support link. Log out when finished.
-            </div>
-          ) : null}
-          {user.subscription?.message && user.subscription.health !== "ok" ? (
-            <div
-              className={`mx-5 mt-3 rounded-lg border px-3 py-2 text-sm ${
-                user.subscription.blocked
-                  ? "border-rose-200 bg-rose-50 text-rose-900"
-                  : user.subscription.health === "past_due" || user.subscription.health === "expiring"
-                    ? "border-amber-200 bg-amber-50 text-amber-950"
-                    : "border-sky-200 bg-sky-50 text-sky-950"
-              }`}
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p>{user.subscription.message}</p>
-                <div className="flex flex-wrap gap-3">
-                  {canOpen(user.role, "/admin/plan") ? (
-                    <Link className="underline" href="/admin/plan">
-                      View plan
-                    </Link>
-                  ) : null}
-                  <a
-                    className="underline"
-                    href={contactNepatronixMailto({
-                      schoolName: user.instituteName,
-                      planHealth: user.subscription.health,
-                      topic: user.subscription.blocked ? "Restore access" : "Subscription help",
-                    })}
-                  >
-                    Contact NEPATRONIX
-                  </a>
-                </div>
-              </div>
             </div>
           ) : null}
           {emptyNote ? <p className="px-5 pt-3 text-sm text-[var(--esk-muted)]">{emptyNote}</p> : null}

@@ -1,10 +1,35 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, useEffect, useState } from "react";
-import { control, Field } from "@/components/auth-card";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { PageChrome } from "@/components/page-chrome";
 import { api, type Institute } from "@/lib/api";
+
+const countries = [
+  "Nepal",
+  "India",
+  "Bangladesh",
+  "Bhutan",
+  "Pakistan",
+  "Sri Lanka",
+  "China",
+  "United Arab Emirates",
+  "Saudi Arabia",
+  "Qatar",
+  "United Kingdom",
+  "United States",
+  "Australia",
+  "Canada",
+  "Malaysia",
+  "Singapore",
+  "Japan",
+  "South Korea",
+  "Germany",
+  "France",
+  "Italy",
+  "Spain",
+  "Other",
+];
 
 export default function InstitutePage() {
   const [institute, setInstitute] = useState<Institute | null>(null);
@@ -12,12 +37,34 @@ export default function InstitutePage() {
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const [removeLogo, setRemoveLogo] = useState(false);
+  const [preview, setPreview] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     api<{ institute: Institute }>("/institute")
-      .then((data) => setInstitute(data.institute))
+      .then((data) => {
+        setInstitute(data.institute);
+        setPreview(data.institute.logoUrl);
+      })
       .catch((err: Error) => setError(err.message));
   }, []);
+
+  function onPickLogo(file: File | undefined) {
+    if (!file) return;
+    setError("");
+    if (file.type !== "image/png" && file.type !== "image/jpeg") {
+      setError("Logo must be a JPG or PNG");
+      return;
+    }
+    if (file.size > 500 * 1024) {
+      setError("Logo must be 500 KB or smaller");
+      return;
+    }
+    setRemoveLogo(false);
+    const reader = new FileReader();
+    reader.onload = () => setPreview(String(reader.result));
+    reader.readAsDataURL(file);
+  }
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -41,12 +88,14 @@ export default function InstitutePage() {
           reader.readAsDataURL(file);
         });
       }
-      const data = await api<{ institute: Institute }>("/institute", {
+      const saved = await api<{ institute: Institute }>("/institute", {
         method: "PATCH",
         body: JSON.stringify(body),
       });
-      setInstitute(data.institute);
+      setInstitute(saved.institute);
+      setPreview(saved.institute.logoUrl);
       setRemoveLogo(false);
+      if (fileRef.current) fileRef.current.value = "";
       setMessage("Institute profile saved.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Save failed");
@@ -57,74 +106,172 @@ export default function InstitutePage() {
 
   if (!institute) {
     return (
-      <PageChrome icon="fa-light fa-gear" crumbs={[{ label: "General Settings", href: "/admin/settings/institute" }, { label: "Institute Profile" }]}>
+      <PageChrome
+        icon="fa-light fa-building-columns"
+        crumbs={[{ label: "General Settings", href: "/admin/settings/institute" }, { label: "Institute Profile" }]}
+      >
         <p className="text-sm text-[var(--esk-muted)]">{error || "Loading profile…"}</p>
       </PageChrome>
     );
   }
 
+  const countryOptions = countries.includes(institute.country) ? countries : [institute.country, ...countries];
+
   return (
     <PageChrome
-      icon="fa-light fa-gear"
+      icon="fa-light fa-building-columns"
       crumbs={[{ label: "General Settings", href: "/admin/settings/institute" }, { label: "Institute Profile" }]}
-      actions={<Link className="esk-btn-ghost" href="/admin/settings/account">Account</Link>}
+      actions={
+        <Link className="esk-btn-ghost" href="/admin/settings/account">
+          Account
+        </Link>
+      }
     >
-      <p className="mb-3 text-sm text-[var(--esk-muted)]">Name, target line, phone, address, and country are required.</p>
-      <form className="esk-panel max-w-2xl" onSubmit={onSubmit}>
-        <Field label="Institute name">
-          <input className={control} name="name" defaultValue={institute.name} required />
-        </Field>
-        <Field label="Target line">
-          <input className={control} name="targetLine" defaultValue={institute.targetLine} required />
-        </Field>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Phone">
-            <input className={control} name="phone" defaultValue={institute.phone} required />
-          </Field>
-          <Field label="Website">
-            <input className={control} name="website" defaultValue={institute.website ?? ""} />
-          </Field>
+      <form className="ip-card" onSubmit={onSubmit}>
+        <header className="ip-title">
+          <i className="fa-light fa-pen-to-square" aria-hidden />
+          <h1>Update Profile</h1>
+        </header>
+        <hr className="ip-rule" />
+        <p className="ip-req">
+          <em>*</em> Indicates required fields
+        </p>
+
+        <div className="ip-grid">
+          <div className="ip-col">
+            <div className="ip-field">
+              <span className="ip-label">Institute logo</span>
+              <div className="ip-logo-row">
+                <div className="ip-logo">
+                  {preview && !removeLogo ? (
+                    <img src={preview} alt={institute.name} />
+                  ) : (
+                    <div className="ip-logo-ph" aria-hidden>
+                      <strong>YOUR</strong>
+                      <span>LOGO</span>
+                      <em>HERE</em>
+                    </div>
+                  )}
+                </div>
+                <div>
+                  <button type="button" className="ip-change" onClick={() => fileRef.current?.click()}>
+                    <i className="fa-light fa-camera" /> Change Logo
+                  </button>
+                  <input
+                    ref={fileRef}
+                    className="sr-only"
+                    name="logo"
+                    type="file"
+                    accept="image/png,image/jpeg"
+                    onChange={(event) => onPickLogo(event.target.files?.[0])}
+                  />
+                  <p className="ip-hint">JPG, PNG. Max 500KB</p>
+                  {institute.logoUrl || preview ? (
+                    <button
+                      type="button"
+                      className="ip-remove"
+                      onClick={() => {
+                        setRemoveLogo(true);
+                        setPreview(null);
+                        if (fileRef.current) fileRef.current.value = "";
+                      }}
+                    >
+                      Remove logo
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+
+            <label className="ip-field">
+              <span className="ip-label">
+                Name of institute <em>*</em>
+              </span>
+              <input className="ip-input" name="name" defaultValue={institute.name} required placeholder="Institute Name" />
+            </label>
+
+            <label className="ip-field">
+              <span className="ip-label">
+                Target line <em>*</em>
+              </span>
+              <input className="ip-input" name="targetLine" defaultValue={institute.targetLine} required placeholder="Target Line" />
+            </label>
+          </div>
+
+          <div className="ip-col">
+            <label className="ip-field">
+              <span className="ip-label">
+                Phone number <em>*</em>
+              </span>
+              <input className="ip-input" name="phone" defaultValue={institute.phone} required placeholder="Phone No" />
+            </label>
+
+            <label className="ip-field">
+              <span className="ip-label">Website</span>
+              <input className="ip-input" name="website" defaultValue={institute.website ?? ""} placeholder="Website URL" />
+            </label>
+
+            <label className="ip-field">
+              <span className="ip-label">Email</span>
+              <input className="ip-input" name="email" type="email" defaultValue={institute.email ?? ""} placeholder="info@school.com" />
+            </label>
+
+            <label className="ip-field">
+              <span className="ip-label">
+                Address <em>*</em>
+              </span>
+              <input className="ip-input" name="address" defaultValue={institute.address} required placeholder="Address" />
+            </label>
+
+            <label className="ip-field">
+              <span className="ip-label">
+                Country <em>*</em>
+              </span>
+              <select className="ip-input ip-select" name="country" defaultValue={institute.country} required>
+                <option value="" disabled>
+                  Select Country
+                </option>
+                {countryOptions.map((country) => (
+                  <option key={country} value={country}>
+                    {country}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
         </div>
-        <Field label="Address">
-          <input className={control} name="address" defaultValue={institute.address} required />
-        </Field>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Country">
-            <input className={control} name="country" defaultValue={institute.country} required />
-          </Field>
-          <Field label="Timezone">
-            <input className={control} name="timezone" defaultValue={institute.timezone} />
-          </Field>
+
+        <div className="ip-extra">
+          <label className="ip-field">
+            <span className="ip-label">Timezone</span>
+            <input className="ip-input" name="timezone" defaultValue={institute.timezone} />
+          </label>
+          <label className="ip-field">
+            <span className="ip-label">Date format</span>
+            <select className="ip-input ip-select" name="dateFormat" defaultValue={institute.dateFormat || "d MMMM, yyyy"}>
+              <option value="d MMMM, yyyy">18 November, 2026</option>
+              <option value="yyyy-MM-dd">2026-11-18</option>
+              <option value="dd/MM/yyyy">18/11/2026</option>
+            </select>
+          </label>
+          <label className="ip-field">
+            <span className="ip-label">Currency</span>
+            <input className="ip-input" name="currency" defaultValue={institute.currency} />
+          </label>
+          <label className="ip-field">
+            <span className="ip-label">Currency symbol</span>
+            <input className="ip-input" name="currencySymbol" defaultValue={institute.currencySymbol} />
+          </label>
         </div>
-        <Field label="Logo">
-          <input className={control} name="logo" type="file" accept="image/png,image/jpeg" />
-        </Field>
-        {institute.logoUrl && !removeLogo ? <img src={institute.logoUrl} alt={institute.name} className="mb-4 h-16 w-16 object-contain" /> : null}
-        {institute.logoUrl ? (
-          <button type="button" className="mb-4 text-sm text-red-600" onClick={() => setRemoveLogo((value) => !value)}>
-            {removeLogo ? "Keep the current logo" : "Remove logo"}
+
+        {message ? <p className="ip-note ok">{message}</p> : null}
+        {error ? <p className="ip-note err">{error}</p> : null}
+
+        <div className="ip-actions">
+          <button className="ip-submit" disabled={pending} type="submit">
+            <i className="fa-light fa-arrows-rotate" /> {pending ? "Updating…" : "Update Profile"}
           </button>
-        ) : null}
-        <Field label="Date format">
-          <select className={control} name="dateFormat" defaultValue={institute.dateFormat || "d MMMM, yyyy"}>
-            <option value="d MMMM, yyyy">18 November, 2026</option>
-            <option value="yyyy-MM-dd">2026-11-18</option>
-            <option value="dd/MM/yyyy">18/11/2026</option>
-          </select>
-        </Field>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Currency">
-            <input className={control} name="currency" defaultValue={institute.currency} />
-          </Field>
-          <Field label="Currency symbol">
-            <input className={control} name="currencySymbol" defaultValue={institute.currencySymbol} />
-          </Field>
         </div>
-        {message ? <p className="mb-3 text-sm text-[var(--esk-purple)]">{message}</p> : null}
-        {error ? <p className="mb-3 text-sm text-red-600">{error}</p> : null}
-        <button className="esk-btn-primary" disabled={pending} type="submit">
-          <i className="fa-light fa-check" /> {pending ? "Saving…" : "Save profile"}
-        </button>
       </form>
     </PageChrome>
   );
