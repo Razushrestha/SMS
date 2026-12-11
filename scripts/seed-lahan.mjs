@@ -90,8 +90,8 @@ try {
 
   async function ensureEmployee({ name, role, phone, username, password, code }) {
     const found = await client.query(
-      "select id from employees where tenant_id = $1 and (lower(portal_username) = $2 or lower(name) = $3) limit 1",
-      [tenantId, username, name.toLowerCase()],
+      "select id from employees where tenant_id = $1 and (lower(coalesce(portal_username, '')) = $2 or lower(name) = $3 or staff_code = $4) limit 1",
+      [tenantId, username, name.toLowerCase(), code || ""],
     );
     if (found.rows[0]) {
       await client.query(
