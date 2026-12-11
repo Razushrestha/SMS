@@ -1,5 +1,7 @@
-import { TimetableManager } from "@/components/timetable-manager";
+"use client";
 
-export default function TimetableClassPage() {
-  return <TimetableManager tab="class" />;
+import { TimetableDesk } from "@/components/timetable-desk";
+
+export default function ClassTimetablePage() {
+  return <TimetableDesk mode="class" />;
 }

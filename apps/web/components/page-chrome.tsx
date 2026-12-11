@@ -5,21 +5,23 @@ export function PageChrome({
   icon = "fa-light fa-folder",
   crumbs,
   actions,
+  className,
   children,
 }: {
   icon?: string;
   crumbs: Array<{ label: string; href?: string }>;
   actions?: ReactNode;
+  className?: string;
   children: ReactNode;
 }) {
   return (
-    <section className="esk-page">
+    <section className={`esk-page${className ? ` ${className}` : ""}`}>
       <div className="esk-crumb-card">
         <div className="esk-crumb">
           <span className="esk-crumb-icon"><i className={icon} /></span>
           <div className="esk-crumb-text">
             {crumbs.map((crumb, index) => (
-              <span key={`${crumb.label}-${index}`}>
+              <span className="esk-crumb-item" key={`${crumb.label}-${index}`}>
                 {index > 0 ? <span className="esk-crumb-sep"><i className="fa-light fa-chevron-right" /></span> : null}
                 {crumb.href ? <Link href={crumb.href}>{crumb.label}</Link> : <strong>{crumb.label}</strong>}
               </span>

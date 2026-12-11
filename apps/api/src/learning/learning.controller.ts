@@ -213,12 +213,12 @@ export class LearningController {
   @Post("letters/job")
   job(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
     const employeeId = typeof body.employeeId === "string" ? body.employeeId : "";
-    return this.learning.jobLetter(user.tenantId, employeeId, true);
+    return this.learning.jobLetter(user.tenantId, employeeId, true, user.id);
   }
 
   @Get("letters/job/:employeeId")
   jobReprint(@CurrentUser() user: AuthUser, @Param("employeeId") employeeId: string) {
-    return this.learning.jobLetter(user.tenantId, employeeId, false);
+    return this.learning.jobLetter(user.tenantId, employeeId, false, user.id);
   }
 
   @Get("certificate-templates")

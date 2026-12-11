@@ -327,7 +327,14 @@ export class CampusService {
   private async ensureHead(tx: Pick<Database, "select" | "insert">, tenantId: string) {
     const [existing] = await tx.select().from(accountHeads).where(and(eq(accountHeads.tenantId, tenantId), eq(accountHeads.name, "Store Income"), eq(accountHeads.type, "income"))).limit(1);
     if (existing) return existing;
-    const [created] = await tx.insert(accountHeads).values({ tenantId, name: "Store Income", type: "income" }).returning();
+    const [max] = await tx
+      .select({ n: sql<number>`coalesce(max(${accountHeads.serial}), 0)` })
+      .from(accountHeads)
+      .where(eq(accountHeads.tenantId, tenantId));
+    const [created] = await tx
+      .insert(accountHeads)
+      .values({ tenantId, name: "Store Income", type: "income", serial: Number(max?.n ?? 0) + 1 })
+      .returning();
     return created;
   }
 

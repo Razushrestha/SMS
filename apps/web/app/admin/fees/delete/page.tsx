@@ -37,7 +37,7 @@ export default function DeleteFeesPage() {
   }
 
   async function remove(id: string) {
-    if (!confirm("Delete this fee payment and reverse the statement row?")) return;
+    if (!confirm("Reverse this fee payment? The original row stays for audit.")) return;
     setError("");
     try {
       await api(`/fees/${id}`, { method: "DELETE" });
@@ -53,8 +53,8 @@ export default function DeleteFeesPage() {
       <div className="esk-fee-wrap">
         <div className="esk-fee-card">
           <div className="esk-fee-head">
-            <h4>Delete Fees</h4>
-            <p>Find a student payment and remove it from the ledger.</p>
+            <h4>Reverse Fees</h4>
+            <p>Find a posted payment and reverse it. The original row stays for audit.</p>
           </div>
           <form className="esk-fee-panel" onSubmit={load}>
             <label className="esk-fee-label"><i className="fa-light fa-magnifying-glass" /> Search Student *</label>

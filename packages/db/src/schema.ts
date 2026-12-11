@@ -127,8 +127,9 @@ export const employees = pgTable("employees", {
   tenantId: uuid("tenant_id")
     .notNull()
     .references(() => tenants.id, { onDelete: "cascade" }),
+  staffCode: text("staff_code").notNull(),
   name: text("name").notNull(),
-  phone: text("phone").notNull(),
+  phone: text("phone").notNull().default(""),
   joiningDate: date("joining_date").notNull(),
   staffRole: staffRole("staff_role").notNull(),
   monthlySalary: numeric("monthly_salary", { precision: 12, scale: 2 }).notNull(),
@@ -148,7 +149,18 @@ export const employees = pgTable("employees", {
   portalUsername: text("portal_username"),
   portalPasswordHash: text("portal_password_hash"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-}, (table) => [uniqueIndex("employees_portal_username").on(table.tenantId, table.portalUsername)]);
+}, (table) => [
+  uniqueIndex("employees_portal_username").on(table.tenantId, table.portalUsername),
+  uniqueIndex("employees_tenant_code").on(table.tenantId, table.staffCode),
+]);
+
+export const employeeFormSettings = pgTable("employee_form_settings", {
+  tenantId: uuid("tenant_id")
+    .primaryKey()
+    .references(() => tenants.id, { onDelete: "cascade" }),
+  hiddenFields: jsonb("hidden_fields").$type<string[]>().notNull().default([]),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
 
 export const classes = pgTable(
   "classes",
@@ -330,15 +342,23 @@ export const accountType = pgEnum("account_type", ["income", "expense"]);
 
 export const entrySource = pgEnum("entry_source", ["manual", "fee", "salary"]);
 
-export const accountHeads = pgTable("account_heads", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  tenantId: uuid("tenant_id")
-    .notNull()
-    .references(() => tenants.id, { onDelete: "cascade" }),
-  name: text("name").notNull(),
-  type: accountType("type").notNull(),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
+export const accountHeads = pgTable(
+  "account_heads",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    serial: integer("serial").notNull().default(1),
+    name: text("name").notNull(),
+    type: accountType("type").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("account_head_serial_once").on(table.tenantId, table.serial),
+    uniqueIndex("account_head_name_once").on(table.tenantId, table.name),
+  ],
+);
 
 export const statementEntries = pgTable("statement_entries", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -354,8 +374,11 @@ export const statementEntries = pgTable("statement_entries", {
   expense: numeric("expense", { precision: 12, scale: 2 }).notNull().default("0"),
   reference: text("reference").notNull().default("by Admin"),
   source: entrySource("source").notNull(),
+  origin: text("origin").notNull().default("manual"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
+},
+  (table) => [index("statement_entries_tenant_date").on(table.tenantId, table.entryDate)],
+);
 
 export const customReports = pgTable(
   "custom_reports",
@@ -400,8 +423,20 @@ export const feePayments = pgTable("fee_payments", {
   total: numeric("total", { precision: 12, scale: 2 }).notNull(),
   deposit: numeric("deposit", { precision: 12, scale: 2 }).notNull(),
   due: numeric("due", { precision: 12, scale: 2 }).notNull(),
+  receiptNo: text("receipt_no"),
+  method: text("method").notNull().default("cash"),
+  reference: text("reference").notNull().default(""),
+  remarks: text("remarks").notNull().default(""),
+  status: text("status").notNull().default("posted"),
+  collectedBy: uuid("collected_by").references(() => users.id, { onDelete: "set null" }),
+  invoiceId: uuid("invoice_id"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
+},
+  (table) => [
+    index("fee_payments_month").on(table.tenantId, table.feeMonth),
+    index("fee_payments_student").on(table.tenantId, table.studentId),
+  ],
+);
 
 export const feeScope = pgEnum("fee_scope", ["everyone", "class", "student"]);
 
@@ -467,10 +502,13 @@ export const feeInvoices = pgTable(
     accountNumber: text("account_number").notNull(),
     instructions: text("instructions").notNull().default(""),
     issuedOn: date("issued_on").notNull(),
+    status: text("status").notNull().default("unpaid"),
+    cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+    cancelledBy: uuid("cancelled_by").references(() => users.id, { onDelete: "set null" }),
   },
   (table) => [
-    uniqueIndex("fee_invoice_once").on(table.tenantId, table.studentId, table.feeMonth),
     uniqueIndex("fee_invoice_receipt").on(table.tenantId, table.receiptNo),
+    index("fee_invoices_month").on(table.tenantId, table.feeMonth),
   ],
 );
 
@@ -489,6 +527,161 @@ export const feeCarryForwards = pgTable(
   },
   (table) => [uniqueIndex("fee_carry_once").on(table.tenantId, table.studentId, table.targetMonth)],
 );
+
+export const feeCategories = pgTable(
+  "fee_categories",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    description: text("description").notNull().default(""),
+    kind: text("kind").notNull().default("recurring"),
+    defaultAmount: numeric("default_amount", { precision: 12, scale: 2 }).notNull().default("0"),
+    active: boolean("active").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [uniqueIndex("fee_category_name").on(table.tenantId, table.name)],
+);
+
+export const feeCategoryClasses = pgTable(
+  "fee_category_classes",
+  {
+    categoryId: uuid("category_id")
+      .notNull()
+      .references(() => feeCategories.id, { onDelete: "cascade" }),
+    classId: uuid("class_id")
+      .notNull()
+      .references(() => classes.id, { onDelete: "cascade" }),
+  },
+  (table) => [primaryKey({ columns: [table.categoryId, table.classId] })],
+);
+
+export const feeStructures = pgTable(
+  "fee_structures",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    categoryId: uuid("category_id")
+      .notNull()
+      .references(() => feeCategories.id, { onDelete: "restrict" }),
+    classId: uuid("class_id").references(() => classes.id, { onDelete: "cascade" }),
+    amount: numeric("amount", { precision: 12, scale: 2 }).notNull(),
+    frequency: text("frequency").notNull().default("monthly"),
+    dueDay: integer("due_day").notNull().default(10),
+    lateFineType: text("late_fine_type").notNull().default("none"),
+    lateFineValue: numeric("late_fine_value", { precision: 12, scale: 2 }).notNull().default("0"),
+    graceDays: integer("grace_days").notNull().default(0),
+    installments: boolean("installments").notNull().default(false),
+    billMonth: text("bill_month"),
+    active: boolean("active").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("fee_structures_tenant_class").on(table.tenantId, table.classId)],
+);
+
+export const feeSettings = pgTable("fee_settings", {
+  tenantId: uuid("tenant_id")
+    .primaryKey()
+    .references(() => tenants.id, { onDelete: "cascade" }),
+  invoicePrefix: text("invoice_prefix").notNull().default("INV"),
+  receiptPrefix: text("receipt_prefix").notNull().default("RCP"),
+  refundPrefix: text("refund_prefix").notNull().default("REF"),
+  graceDays: integer("grace_days").notNull().default(0),
+  allowPartial: boolean("allow_partial").notNull().default(true),
+  requireDiscountApproval: boolean("require_discount_approval").notNull().default(true),
+  lateFeeEnabled: boolean("late_fee_enabled").notNull().default(true),
+  notifyParents: boolean("notify_parents").notNull().default(true),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const feeMethods = pgTable(
+  "fee_methods",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    code: text("code").notNull(),
+    name: text("name").notNull(),
+    instructions: text("instructions").notNull().default(""),
+    active: boolean("active").notNull().default(true),
+  },
+  (table) => [uniqueIndex("fee_method_code").on(table.tenantId, table.code)],
+);
+
+export const feeDiscounts = pgTable(
+  "fee_discounts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    studentId: uuid("student_id")
+      .notNull()
+      .references(() => students.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    mode: text("mode").notNull(),
+    value: numeric("value", { precision: 12, scale: 2 }).notNull(),
+    categoryId: uuid("category_id").references(() => feeCategories.id, { onDelete: "set null" }),
+    fromMonth: text("from_month").notNull(),
+    toMonth: text("to_month").notNull(),
+    reason: text("reason").notNull().default(""),
+    status: text("status").notNull().default("pending"),
+    approvedBy: uuid("approved_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("fee_discounts_student").on(table.tenantId, table.studentId, table.status)],
+);
+
+export const feeRefunds = pgTable(
+  "fee_refunds",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    paymentId: uuid("payment_id")
+      .notNull()
+      .references(() => feePayments.id, { onDelete: "restrict" }),
+    amount: numeric("amount", { precision: 12, scale: 2 }).notNull(),
+    reason: text("reason").notNull(),
+    method: text("method").notNull().default("cash"),
+    reference: text("reference").notNull().default(""),
+    status: text("status").notNull().default("pending"),
+    receiptNo: text("receipt_no").notNull(),
+    approvedBy: uuid("approved_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [uniqueIndex("fee_refund_receipt").on(table.tenantId, table.receiptNo)],
+);
+
+export const feeInstallmentPlans = pgTable("fee_installment_plans", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  tenantId: uuid("tenant_id")
+    .notNull()
+    .references(() => tenants.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  classId: uuid("class_id").references(() => classes.id, { onDelete: "cascade" }),
+  splits: integer("splits").notNull().default(12),
+  dueDay: integer("due_day").notNull().default(10),
+  active: boolean("active").notNull().default(true),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const feeInvoiceItems = pgTable("fee_invoice_items", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  invoiceId: uuid("invoice_id")
+    .notNull()
+    .references(() => feeInvoices.id, { onDelete: "cascade" }),
+  categoryId: uuid("category_id").references(() => feeCategories.id, { onDelete: "set null" }),
+  name: text("name").notNull(),
+  amount: numeric("amount", { precision: 12, scale: 2 }).notNull(),
+});
 
 export const salaryPayments = pgTable(
   "salary_payments",
@@ -676,6 +869,28 @@ export const admissionLetters = pgTable(
     uniqueIndex("admission_letters_student_unique").on(table.tenantId, table.studentId),
     uniqueIndex("admission_letters_serial_unique").on(table.tenantId, table.serialNo),
     index("admission_letters_tenant_idx").on(table.tenantId),
+  ],
+);
+
+export const jobLetters = pgTable(
+  "job_letters",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    employeeId: uuid("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    serialNo: integer("serial_no").notNull(),
+    lastPrintedAt: timestamp("last_printed_at", { withTimezone: true }).notNull().defaultNow(),
+    lastPrintedBy: uuid("last_printed_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("job_letters_employee_unique").on(table.tenantId, table.employeeId),
+    uniqueIndex("job_letters_serial_unique").on(table.tenantId, table.serialNo),
+    index("job_letters_tenant_idx").on(table.tenantId),
   ],
 );
 
@@ -925,6 +1140,8 @@ export const periods = pgTable("periods", {
   startsAt: text("starts_at").notNull(),
   endsAt: text("ends_at").notNull(),
   sortOrder: integer("sort_order").notNull().default(1),
+  kind: text("kind").notNull().default("teaching"),
+  status: text("status").notNull().default("active"),
 });
 
 export const rooms = pgTable(
@@ -935,8 +1152,65 @@ export const rooms = pgTable(
       .notNull()
       .references(() => tenants.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
+    roomType: text("room_type").notNull().default("classroom"),
+    capacity: integer("capacity").notNull().default(0),
+    building: text("building").notNull().default(""),
+    status: text("status").notNull().default("active"),
   },
   (table) => [uniqueIndex("room_name_once").on(table.tenantId, table.name)],
+);
+
+export const timetableSettings = pgTable("timetable_settings", {
+  tenantId: uuid("tenant_id")
+    .primaryKey()
+    .references(() => tenants.id, { onDelete: "cascade" }),
+  weekdays: jsonb("weekdays").$type<string[]>().notNull().default(["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const timetablePlans = pgTable(
+  "timetable_plans",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    classId: uuid("class_id")
+      .notNull()
+      .references(() => classes.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    status: text("status").notNull().default("draft"),
+    payload: jsonb("payload").$type<Array<{
+      weekday: string;
+      periodId: string;
+      roomId: string;
+      subjectId: string;
+      teacherId: string;
+    }>>().notNull().default([]),
+    warnings: jsonb("warnings").$type<string[]>().notNull().default([]),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    publishedAt: timestamp("published_at", { withTimezone: true }),
+  },
+  (table) => [index("timetable_plans_class_idx").on(table.tenantId, table.classId)],
+);
+
+export const teacherAvailability = pgTable(
+  "teacher_availability",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    teacherId: uuid("teacher_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    weekday: text("weekday").notNull(),
+    periodId: uuid("period_id")
+      .notNull()
+      .references(() => periods.id, { onDelete: "cascade" }),
+    available: boolean("available").notNull().default(true),
+  },
+  (table) => [uniqueIndex("teacher_availability_once").on(table.tenantId, table.teacherId, table.weekday, table.periodId)],
 );
 
 export const timetableSlots = pgTable(
@@ -967,6 +1241,33 @@ export const timetableSlots = pgTable(
     uniqueIndex("timetable_room_once").on(table.tenantId, table.weekday, table.periodId, table.roomId),
     uniqueIndex("timetable_class_once").on(table.tenantId, table.weekday, table.periodId, table.classId),
     uniqueIndex("timetable_teacher_once").on(table.tenantId, table.weekday, table.periodId, table.teacherId),
+  ],
+);
+
+export const timetableSubstitutions = pgTable(
+  "timetable_substitutions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    slotId: uuid("slot_id")
+      .notNull()
+      .references(() => timetableSlots.id, { onDelete: "cascade" }),
+    absentTeacherId: uuid("absent_teacher_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "restrict" }),
+    replacementTeacherId: uuid("replacement_teacher_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "restrict" }),
+    onDate: date("on_date").notNull(),
+    reason: text("reason").notNull().default(""),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("timetable_sub_once").on(table.tenantId, table.slotId, table.onDate),
+    index("timetable_sub_date_idx").on(table.tenantId, table.onDate),
   ],
 );
 

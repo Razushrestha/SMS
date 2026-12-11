@@ -1,5 +1,7 @@
-import { TimetableManager } from "@/components/timetable-manager";
+"use client";
 
-export default function TimetableWeekdaysPage() {
-  return <TimetableManager tab="weekdays" />;
+import { TimetableDesk } from "@/components/timetable-desk";
+
+export default function WeekdaysPage() {
+  return <TimetableDesk mode="weekdays" />;
 }

@@ -28,6 +28,31 @@ export class SchoolController {
     return this.school.staffCards(user.tenantId);
   }
 
+  @Get("employees/form-settings")
+  employeeFormSettings(@CurrentUser() user: AuthUser) {
+    return this.school.employeeFormSettings(user.tenantId);
+  }
+
+  @Patch("employees/form-settings")
+  saveEmployeeFormSettings(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.school.saveEmployeeFormSettings(user.tenantId, body);
+  }
+
+  @Get("employees/logins")
+  employeeLogins(@CurrentUser() user: AuthUser) {
+    return this.school.listEmployeeLogins(user.tenantId);
+  }
+
+  @Get("employees/:id")
+  employee(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.school.getEmployee(user.tenantId, id);
+  }
+
+  @Patch("employees/:id/login")
+  saveEmployeeLogin(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: Record<string, unknown>) {
+    return this.school.saveEmployeePortal(user.tenantId, id, body);
+  }
+
   @Post("employees")
   createEmployee(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
     return this.school.createEmployee(user.tenantId, body);

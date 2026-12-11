@@ -1,4 +1,4 @@
-export type NavChild = { label: string; href: string };
+export type NavChild = { label: string; href: string; locked?: boolean };
 export type NavItem = {
   label: string;
   href?: string;
@@ -61,9 +61,11 @@ export const nav: NavItem[] = [
     icon: "fa-light fa-briefcase",
     children: [
       { label: "All Employees", href: "/admin/employees" },
+      { label: "Add New", href: "/admin/employees/new" },
       { label: "Staff ID Cards", href: "/admin/employees/cards" },
-      { label: "Staff report", href: "/admin/employees/report" },
-      { label: "Roles & Permissions", href: "/admin/settings/roles" },
+      { label: "Job Letter", href: "/admin/employees/letter" },
+      { label: "Manage Login", href: "/admin/employees/login", locked: true },
+      { label: "Roles & Permissions", href: "/admin/settings/roles", locked: true },
     ],
   },
   {
@@ -71,23 +73,35 @@ export const nav: NavItem[] = [
     icon: "fa-light fa-wallet",
     children: [
       { label: "Chart Of Account", href: "/admin/accounts" },
+      { label: "Add Income", href: "/admin/accounts/income" },
+      { label: "Add Expense", href: "/admin/accounts/expense" },
       { label: "Account Statement", href: "/admin/accounts/statement" },
-      { label: "Accounts Report", href: "/admin/accounts/report" },
-      { label: "Customised Reports", href: "/admin/reports" },
-      { label: "Audit", href: "/admin/audit" },
     ],
   },
   {
     label: "Fees",
     icon: "fa-light fa-money-bill",
     children: [
-      { label: "Generate Fees Invoice", href: "/admin/fees/invoices" },
+      { label: "Fees Overview", href: "/admin/fees/overview" },
+      { label: "Generate Fee Invoice", href: "/admin/fees/invoices" },
       { label: "Collect Fees", href: "/admin/fees" },
-      { label: "Fees Paid Slip", href: "/admin/fees/slips" },
+      { label: "Payment History", href: "/admin/fees/history" },
+      { label: "Fees Paid Slips", href: "/admin/fees/slips" },
       { label: "Fees Defaulters", href: "/admin/fees/defaulters" },
-      { label: "Fees Report", href: "/admin/fees/report" },
-      { label: "Delete Fees", href: "/admin/fees/delete" },
-      { label: "Fees Structure", href: "/admin/fees/structure" },
+      { label: "Discounts & Scholarships", href: "/admin/fees/discounts" },
+      { label: "Fee Refunds", href: "/admin/fees/refunds" },
+      { label: "Fees Reports", href: "/admin/fees/report" },
+    ],
+  },
+  {
+    label: "Fee Configuration",
+    icon: "fa-light fa-sliders",
+    children: [
+      { label: "Fee Categories", href: "/admin/fees/categories" },
+      { label: "Fee Structure", href: "/admin/fees/structure" },
+      { label: "Fee Installments & Due Dates", href: "/admin/fees/installments" },
+      { label: "Payment Methods", href: "/admin/fees/methods" },
+      { label: "Fee Settings", href: "/admin/fees/settings" },
     ],
   },
   {
@@ -115,12 +129,22 @@ export const nav: NavItem[] = [
     label: "Timetable",
     icon: "fa-light fa-calendar",
     children: [
+      { label: "Timetable Overview", href: "/admin/timetable" },
+      { label: "Create Timetable", href: "/admin/timetable/create" },
+      { label: "Generate Timetable", href: "/admin/timetable/generate" },
+      { label: "Class Timetable", href: "/admin/timetable/class" },
+      { label: "Teacher Timetable", href: "/admin/timetable/teacher" },
+      { label: "Room Timetable", href: "/admin/timetable/room" },
+      { label: "Substitution & Adjustments", href: "/admin/timetable/substitutions" },
+    ],
+  },
+  {
+    label: "Timetable Settings",
+    icon: "fa-light fa-sliders",
+    children: [
       { label: "Weekdays", href: "/admin/timetable/weekdays" },
-      { label: "Time Periods", href: "/admin/timetable/periods" },
-      { label: "Class Rooms", href: "/admin/timetable/rooms" },
-      { label: "Create Timetable", href: "/admin/timetable" },
-      { label: "Generate For Class", href: "/admin/timetable/class" },
-      { label: "Generate For Teacher", href: "/admin/timetable/teacher" },
+      { label: "Periods & Breaks", href: "/admin/timetable/periods" },
+      { label: "Classrooms", href: "/admin/timetable/rooms" },
     ],
   },
   { label: "Homework", href: "/admin/homework", icon: "fa-light fa-book-open" },
@@ -195,6 +219,7 @@ export const nav: NavItem[] = [
 export const studentNav: NavItem[] = [
   { label: "Dashboard", href: "/admin", icon: "fa-light fa-grip" },
   { label: "Admission Letter", href: "/admin/students/letter", icon: "fa-light fa-id-badge" },
+  { label: "My Fees", href: "/admin/fees/portal", icon: "fa-light fa-file-invoice" },
   { label: "Paid Fee Recipt", href: "/admin/fees/slips", icon: "fa-light fa-receipt" },
   { label: "My Timetable", href: "/admin/timetable", icon: "fa-light fa-calendar" },
   { label: "My Report Card", href: "/admin/report-cards", icon: "fa-light fa-chart-bar" },
@@ -210,6 +235,7 @@ export const studentNav: NavItem[] = [
 export const parentNav: NavItem[] = [
   { label: "Dashboard", href: "/admin", icon: "fa-light fa-grip" },
   { label: "Attendance", href: "/admin/attendance", icon: "fa-light fa-hand" },
+  { label: "My Fees", href: "/admin/fees/portal", icon: "fa-light fa-file-invoice" },
   { label: "Paid Fee Recipt", href: "/admin/fees/slips", icon: "fa-light fa-receipt" },
   { label: "Timetable", href: "/admin/timetable", icon: "fa-light fa-calendar" },
   { label: "Report Card", href: "/admin/report-cards", icon: "fa-light fa-chart-bar" },

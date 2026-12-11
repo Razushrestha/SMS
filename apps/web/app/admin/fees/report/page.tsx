@@ -7,6 +7,12 @@ import { api, type Institute } from "@/lib/api";
 
 type Row = { registrationNo: string; name: string; className: string; source: string; discount: string; billed: string; deposited: string; owing: string };
 type Report = { month: string; rows: Row[]; totals: { discount: string; billed: string; deposited: string; owing: string } };
+type Pack = {
+  classes: Array<{ name: string; collected: string; assigned: string }>;
+  methods: Array<{ name: string; amount: string }>;
+  refunds: Array<{ receiptNo: string; amount: string; name: string }>;
+  discounts: Array<{ name: string; value: string; kind: string }>;
+};
 
 function thisMonth() {
   const date = new Date();
@@ -15,6 +21,7 @@ function thisMonth() {
 
 export default function FeeReportPage() {
   const [report, setReport] = useState<Report | null>(null);
+  const [pack, setPack] = useState<Pack | null>(null);
   const [institute, setInstitute] = useState<Institute | null>(null);
   const [error, setError] = useState("");
 
@@ -29,7 +36,12 @@ export default function FeeReportPage() {
     const month = String(new FormData(event.currentTarget).get("month"));
     setError("");
     try {
-      setReport(await api<Report>(`/fees/report?month=${month}`));
+      const [monthReport, extra] = await Promise.all([
+        api<Report>(`/fees/report?month=${month}`),
+        api<Pack>(`/fees/reports/pack?month=${month}`),
+      ]);
+      setReport(monthReport);
+      setPack(extra);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load the fees report");
     }
@@ -58,6 +70,22 @@ export default function FeeReportPage() {
           <div className="flex justify-end print:hidden">
             <button className="esk-btn-primary" type="button" onClick={() => window.print()} disabled={!report.rows.length}>
               <i className="fa-light fa-print" /> Print
+            </button>
+            <button
+              className="esk-btn-ghost"
+              type="button"
+              onClick={() => {
+                const csv = ["Reg,Name,Class,Billed,Deposited,Owing", ...report.rows.map((row) => `${row.registrationNo},${row.name},${row.className},${row.billed},${row.deposited},${row.owing}`)].join("\n");
+                const blob = new Blob([csv], { type: "text/csv" });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = "fees-report.csv";
+                a.click();
+                URL.revokeObjectURL(url);
+              }}
+            >
+              Excel
             </button>
           </div>
           {report.rows.length === 0 ? (
@@ -111,6 +139,28 @@ export default function FeeReportPage() {
               </div>
             </article>
           )}
+          {pack ? (
+            <div className="fm-grid print:hidden">
+              <section>
+                <h3>Class-wise collection</h3>
+                <table>
+                  <thead><tr><th>Class</th><th>Assigned</th><th>Collected</th></tr></thead>
+                  <tbody>
+                    {pack.classes.map((row) => <tr key={row.name}><td>{row.name}</td><td>{row.assigned}</td><td>{row.collected}</td></tr>)}
+                  </tbody>
+                </table>
+              </section>
+              <section>
+                <h3>Payment methods</h3>
+                <table>
+                  <thead><tr><th>Method</th><th>Amount</th></tr></thead>
+                  <tbody>
+                    {pack.methods.map((row) => <tr key={row.name}><td>{row.name}</td><td>{row.amount}</td></tr>)}
+                  </tbody>
+                </table>
+              </section>
+            </div>
+          ) : null}
         </div>
       ) : null}
     </PageChrome>

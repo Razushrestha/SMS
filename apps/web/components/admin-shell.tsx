@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api, type SessionUser } from "@/lib/api";
 import { hrefPath, nav, navPaths, parentNav, studentNav, type NavItem } from "@/lib/nav";
@@ -38,13 +38,15 @@ function visibleNav(role: string) {
 
 export function AdminShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   const router = useRouter();
   const [user, setUser] = useState<SessionUser | null>(null);
   const [theme, setTheme] = useState<Preferences>({ direction: "ltr", sidebar: "dark", header: "dark", activeColor: "teal", language: "English" });
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const [logoBroken, setLogoBroken] = useState(false);
-  const [openMenus, setOpenMenus] = useState<string[]>([]);
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [openMenus, setOpenMenus] = useState<Record<string, boolean>>({});
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [mobileNav, setMobileNav] = useState(false);
   const [menuQuery, setMenuQuery] = useState("");
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<Array<{ id: string; name: string; registrationNo: string; className: string }> | null>(null);
@@ -133,10 +135,22 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   }, [query, user]);
 
   useEffect(() => {
-    setSidebarOpen(false);
+    const media = window.matchMedia("(max-width: 900px)");
+    const sync = () => {
+      setMobileNav(media.matches);
+      setSidebarOpen(!media.matches);
+    };
+    sync();
+    media.addEventListener("change", sync);
+    return () => media.removeEventListener("change", sync);
+  }, []);
+
+  useEffect(() => {
+    if (mobileNav) setSidebarOpen(false);
+    setOpenMenus({});
     setInstituteOpen(false);
     setNotifOpen(false);
-  }, [pathname]);
+  }, [pathname, mobileNav]);
 
   async function logout() {
     await api("/auth/logout", { method: "POST" });
@@ -174,14 +188,33 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
         ? "warn"
         : "trial";
 
+  function pathMatches(path: string) {
+    return pathname === path || (path !== "/admin" && pathname.startsWith(`${path}/`));
+  }
+
   function isOpen(item: NavItem) {
-    if (openMenus.includes(item.label)) return true;
-    return navPaths(item).some((path) => pathname === path || pathname.startsWith(`${path}/`));
+    if (openMenus[item.label] !== undefined) return openMenus[item.label];
+    return navPaths(item).some(pathMatches);
+  }
+
+  function childActive(href: string) {
+    const path = hrefPath(href);
+    if (pathname !== path) return false;
+    const query = href.includes("?") ? href.slice(href.indexOf("?") + 1) : "";
+    if (query) {
+      const wanted = new URLSearchParams(query);
+      for (const [key, value] of wanted.entries()) {
+        if (searchParams.get(key) !== value) return false;
+      }
+      return true;
+    }
+    return !searchParams.toString();
   }
 
   return (
     <div
-      className={`esk-shell${staffPortal ? " staff-portal" : ""}${planNotice ? " has-plan-nav" : ""}`}
+      className={`esk-shell${staffPortal ? " staff-portal" : ""}${planNotice ? " has-plan-nav" : ""}${sidebarOpen ? "" : " nav-closed"}`}
+      data-nav={sidebarOpen ? "open" : "closed"}
       dir={theme.direction === "rtl" ? "rtl" : "ltr"}
       data-sidebar={theme.sidebar}
       data-header={theme.header}
@@ -190,7 +223,14 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
       <header className="esk-chrome">
       <div className="esk-header">
         <div className="esk-header-left">
-          <button className="esk-header-btn" type="button" aria-label="Menu" onClick={() => setSidebarOpen((open) => !open)}>
+          <button
+            className="esk-header-btn"
+            type="button"
+            aria-label={sidebarOpen ? "Close menu" : "Open menu"}
+            aria-expanded={sidebarOpen}
+            aria-controls="esk-sidebar"
+            onClick={() => setSidebarOpen((open) => !open)}
+          >
             <i className="fa-duotone fa-solid fa-bars" />
           </button>
           <Link href="/admin" className="esk-header-brand">
@@ -331,7 +371,10 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
       </header>
 
       <div className="esk-body">
-        <aside className={`esk-sidebar ${sidebarOpen ? "open" : ""}`}>
+        {sidebarOpen && mobileNav ? (
+          <button className="esk-nav-mask" type="button" aria-label="Close menu" onClick={() => setSidebarOpen(false)} />
+        ) : null}
+        <aside id="esk-sidebar" className={`esk-sidebar${sidebarOpen ? " open" : ""}`}>
           <div className="esk-sidebar-inner">
             <div className="esk-menu-label">menu</div>
             <div className="esk-menu-search">
@@ -339,7 +382,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             </div>
             <nav>
               {items.map((item) => {
-                const active = item.href ? pathname === item.href : navPaths(item).some((path) => pathname === path || pathname.startsWith(`${path}/`));
+                const active = item.href ? pathname === item.href : navPaths(item).some(pathMatches);
                 if (item.href) {
                   return (
                     <Link key={item.label} href={item.href} className={`esk-nav-link ${active ? "active" : ""}`}>
@@ -354,7 +397,8 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                     <button
                       className={`esk-nav-item ${active ? "active" : ""}`}
                       type="button"
-                      onClick={() => setOpenMenus((current) => (current.includes(item.label) ? current.filter((name) => name !== item.label) : [...current, item.label]))}
+                      aria-expanded={open}
+                      onClick={() => setOpenMenus((current) => ({ ...current, [item.label]: !open }))}
                     >
                       <span className="esk-nav-icon"><i className={item.icon} /></span>
                       <span>{item.label}</span>
@@ -364,9 +408,10 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                       <ul className="esk-subnav">
                         {item.children?.map((child) => (
                           <li key={`${item.label}-${child.label}-${child.href}`}>
-                            <Link href={child.href} className={pathname === hrefPath(child.href) ? "active" : ""}>
+                            <Link href={child.href} className={childActive(child.href) ? "active" : ""}>
                               <i className="fa-light fa-angle-right" />
                               <span>{child.label}</span>
+                              {child.locked ? <i className="fa-light fa-lock esk-nav-lock" aria-hidden /> : null}
                             </Link>
                           </li>
                         ))}

@@ -98,6 +98,9 @@ export default function FeesPage() {
           month,
           date: data.get("date"),
           deposit: data.get("deposit"),
+          method: data.get("method"),
+          reference: data.get("reference"),
+          remarks: data.get("remarks"),
         }),
       });
       setReceipt({ ...preview, ...payment });
@@ -258,7 +261,19 @@ export default function FeesPage() {
                   <div className="esk-fee-grid">
                     <Field label="Date"><input className={control} name="date" type="date" required defaultValue={new Date().toISOString().slice(0, 10)} /></Field>
                     <Field label="Deposit"><input className={control} name="deposit" type="number" min="0" step="0.01" required defaultValue={preview.total} /></Field>
+                    <Field label="Payment method">
+                      <select className={control} name="method" defaultValue="cash">
+                        <option value="cash">Cash</option>
+                        <option value="bank">Bank Transfer</option>
+                        <option value="cheque">Cheque</option>
+                        <option value="wallet">Digital Wallet</option>
+                        <option value="online">Online Payment</option>
+                        <option value="other">Other</option>
+                      </select>
+                    </Field>
+                    <Field label="Transaction reference"><input className={control} name="reference" placeholder="Cheque / UTR / Txn id" /></Field>
                   </div>
+                  <Field label="Remarks"><input className={control} name="remarks" placeholder="Optional note" /></Field>
                   <button className="esk-fee-submit solid" type="submit">Submit fees</button>
                 </form>
               ) : null}

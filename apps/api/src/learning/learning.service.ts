@@ -18,6 +18,7 @@ import {
   gradingSettings,
   families,
   homework,
+  jobLetters,
   students,
   subjects,
   type Database,
@@ -51,7 +52,23 @@ To respect the right of others to learn
 To respect their peers and teachers regardless of ethnicity, religion or gender
 To respect the property and equipment of the school and others
 To carry out reasonable instructions to the best of their ability
-To conduct themselves in a courteous and appropriate manner in school and in public`;
+To conduct themselves in a courteous and appropriate manner in school and in public
+To keep the school environment and the local community free from litter
+To observe the uniform code of the school
+To read all school notices and bring them to their parents'/guardians' attention`;
+
+const defaultEmployeeRules = `The school rules have been established in partnership with the community over a long period of time. They reflect the school community's expectations in terms of acceptable standards of behaviour, dress and personal presentation in the widest sense.
+Staff are expected to follow the school rules at all times when on the school grounds, representing the school, attending a school activity or when clearly associated with the school.
+Staff have the responsibility:
+To attend school regularly
+To respect the right of others to learn
+To respect their peers and students regardless of ethnicity, religion or gender
+To respect the property and equipment of the school and others
+To carry out reasonable instructions to the best of their ability
+To conduct themselves in a courteous and appropriate manner in school and in public
+To keep the school environment and the local community free from litter
+To observe the professional code of the school
+To read all school notices and act on them promptly`;
 
 const defaultCertificateTemplate = {
   name: "leave",
@@ -1044,9 +1061,9 @@ export class LearningService {
     if (!linked.has(row.id)) throw new ForbiddenException("That student record is not linked to this login.");
   }
 
-  async jobLetter(tenantId: string, employeeId: string, reveal: boolean) {
+  async jobLetter(tenantId: string, employeeId: string, reveal: boolean, actorId?: string | null) {
     const [employee] = await this.db
-      .select({ id: employees.id, name: employees.name, phone: employees.phone, joiningDate: employees.joiningDate, staffRole: employees.staffRole })
+      .select()
       .from(employees)
       .where(and(eq(employees.id, employeeId), eq(employees.tenantId, tenantId)))
       .limit(1);
@@ -1054,16 +1071,51 @@ export class LearningService {
     const frame = await this.letterFrame(tenantId, "employee");
     const slug = employee.name.replace(/[^a-z0-9]/gi, "").toLowerCase().slice(0, 16) || "staff";
     const login = await this.employeePortal(tenantId, employee.id, `e${slug}`, reveal);
+    const serial = await this.ensureJobSerial(tenantId, employee.id, actorId);
+    const webUrl = frame.portalLoginUrl || frame.instituteWebsite || "";
+    const androidUrl = frame.androidAppUrl || webUrl;
+    const iosUrl = frame.iosAppUrl || webUrl;
+    const webQr = webUrl || (login.username ? `nepatronix:portal:${login.username}` : "");
+    const [webQrDataUrl, androidQrDataUrl, iosQrDataUrl] = await Promise.all([
+      webQr ? QRCode.toDataURL(webQr, { margin: 1, width: 180 }) : Promise.resolve(null),
+      androidUrl ? QRCode.toDataURL(androidUrl, { margin: 1, width: 180 }) : Promise.resolve(webQr ? QRCode.toDataURL(webQr, { margin: 1, width: 180 }) : null),
+      iosUrl ? QRCode.toDataURL(iosUrl, { margin: 1, width: 180 }) : Promise.resolve(webQr ? QRCode.toDataURL(webQr, { margin: 1, width: 180 }) : null),
+    ]);
+    const salary = Number(employee.monthlySalary);
+    const salaryLabel = Number.isFinite(salary)
+      ? `${frame.currencySymbol} ${salary.toLocaleString("en-US", { maximumFractionDigits: 0 })}`
+      : "";
+    const role = employee.staffRole.replace(/_/g, " ").replace(/^\w/, (letter) => letter.toUpperCase());
     return {
-      title: "Job letter",
-      ...frame,
+      title: "Job Letter",
+      employeeId: employee.id,
+      serialNo: serial,
+      photoUrl: employee.photoUrl,
+      status: employee.status,
       name: employee.name,
-      lines: [
-        `Role ${employee.staffRole.replace(/_/g, " ")}`,
-        `Phone ${employee.phone}`,
-        `Joined ${employee.joiningDate}`,
-      ],
-      ...login,
+      staffCode: employee.staffCode,
+      designation: role,
+      fatherOrHusband: employee.fatherOrHusband || "",
+      nationalId: employee.nationalId || "",
+      monthlySalary: salaryLabel,
+      joiningDate: this.formatDate(employee.joiningDate, frame.dateFormat),
+      dateOfBirth: this.formatDate(employee.dateOfBirth, frame.dateFormat),
+      gender: this.prettyLabel(employee.gender),
+      religion: employee.religion || "",
+      bloodGroup: employee.bloodGroup || "",
+      experience: employee.experience || "",
+      education: employee.education || "",
+      phone: employee.phone || "",
+      email: employee.email || "",
+      address: employee.address || "",
+      username: login.username,
+      password: login.password,
+      passwordNote: login.passwordNote,
+      loginUrl: webUrl,
+      webQrDataUrl,
+      androidQrDataUrl,
+      iosQrDataUrl,
+      ...frame,
     };
   }
 
@@ -1298,6 +1350,7 @@ export class LearningService {
         email: institutes.email,
         targetLine: institutes.targetLine,
         dateFormat: institutes.dateFormat,
+        currencySymbol: institutes.currencySymbol,
       })
       .from(institutes)
       .where(eq(institutes.tenantId, tenantId))
@@ -1322,11 +1375,50 @@ export class LearningService {
       instituteEmail: institute?.email ?? "",
       instituteTagline: institute?.targetLine ?? "",
       dateFormat: institute?.dateFormat || "d MMMM, yyyy",
+      currencySymbol: institute?.currencySymbol || "$",
       portalLoginUrl: prefs?.portalLoginUrl?.trim() ?? "",
       androidAppUrl: prefs?.androidAppUrl?.trim() ?? "",
       iosAppUrl: prefs?.iosAppUrl?.trim() ?? "",
-      rules: savedRules || (kind === "student" ? defaultAdmissionRules : "No rules have been saved."),
+      rules: savedRules || (kind === "student" ? defaultAdmissionRules : defaultEmployeeRules),
     };
+  }
+
+  private async ensureJobSerial(tenantId: string, employeeId: string, actorId?: string | null) {
+    const [existing] = await this.db
+      .select({ serialNo: jobLetters.serialNo })
+      .from(jobLetters)
+      .where(and(eq(jobLetters.tenantId, tenantId), eq(jobLetters.employeeId, employeeId)))
+      .limit(1);
+    if (existing) {
+      await this.db
+        .update(jobLetters)
+        .set({ lastPrintedAt: new Date(), lastPrintedBy: actorId ?? null })
+        .where(and(eq(jobLetters.tenantId, tenantId), eq(jobLetters.employeeId, employeeId)));
+      return existing.serialNo;
+    }
+    const [peak] = await this.db
+      .select({ n: sql<number>`coalesce(max(${jobLetters.serialNo}), 0)` })
+      .from(jobLetters)
+      .where(eq(jobLetters.tenantId, tenantId));
+    const serialNo = Number(peak?.n ?? 0) + 1;
+    try {
+      await this.db.insert(jobLetters).values({
+        tenantId,
+        employeeId,
+        serialNo,
+        lastPrintedBy: actorId ?? null,
+      });
+      return serialNo;
+    } catch (error) {
+      if (!this.unique(error)) throw error;
+      const [again] = await this.db
+        .select({ serialNo: jobLetters.serialNo })
+        .from(jobLetters)
+        .where(and(eq(jobLetters.tenantId, tenantId), eq(jobLetters.employeeId, employeeId)))
+        .limit(1);
+      if (!again) throw error;
+      return again.serialNo;
+    }
   }
 
   private async ensureAdmissionSerial(tenantId: string, studentId: string, actorId?: string | null) {

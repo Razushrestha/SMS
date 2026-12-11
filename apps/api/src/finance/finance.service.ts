@@ -12,9 +12,12 @@ import {
   employees,
   families,
   feeCarryForwards,
+  feeInvoiceItems,
   feeInvoices,
   feeParticulars,
   feePayments,
+  feeSettings,
+  feeStructures,
   institutes,
   products,
   salaryPayments,
@@ -28,11 +31,12 @@ import {
   type Database,
 } from "@nepatronix/db";
 import { randomBytes } from "crypto";
-import { and, asc, eq, gte, lte, sql } from "drizzle-orm";
+import { and, asc, eq, gte, lte, ne, sql } from "drizzle-orm";
 import type { AuthUser } from "../auth/current-user.decorator";
 import { linkedStudentIds } from "../auth/children";
 import { DB } from "../db/db.module";
 import { AuditService, type Actor } from "../audit/audit.service";
+import { FeesService } from "./fees.service";
 
 function required(value: unknown, label: string) {
   if (typeof value !== "string" || value.trim().length === 0) {
@@ -132,19 +136,35 @@ export class FinanceService {
   constructor(
     @Inject(DB) private readonly db: Database,
     private readonly audit: AuditService,
+    private readonly feesDesk: FeesService,
   ) {}
 
   listHeads(tenantId: string) {
-    return this.db.select().from(accountHeads).where(eq(accountHeads.tenantId, tenantId)).orderBy(accountHeads.name);
+    return this.db.select().from(accountHeads).where(eq(accountHeads.tenantId, tenantId)).orderBy(accountHeads.serial, accountHeads.name);
   }
 
   async createHead(tenantId: string, body: Record<string, unknown>) {
-    const type = required(body.type, "Head type");
-    if (type !== "income" && type !== "expense") throw new BadRequestException("Head type must be Income or Expense");
+    const type = this.headType(body.type);
+    const name = required(body.name, "Head name");
+    await this.assertUniqueName(tenantId, name);
     const [row] = await this.db
       .insert(accountHeads)
-      .values({ tenantId, name: required(body.name, "Head name"), type })
+      .values({ tenantId, name, type, serial: await this.nextHeadSerial(tenantId) })
       .returning();
+    return row;
+  }
+
+  async updateHead(tenantId: string, id: string, body: Record<string, unknown>) {
+    const current = await this.requireHead(tenantId, id);
+    const name = typeof body.name === "string" ? required(body.name, "Head name") : current.name;
+    const type = body.type !== undefined ? this.headType(body.type) : current.type;
+    if (name !== current.name) await this.assertUniqueName(tenantId, name, id);
+    const [row] = await this.db
+      .update(accountHeads)
+      .set({ name, type })
+      .where(and(eq(accountHeads.id, id), eq(accountHeads.tenantId, tenantId)))
+      .returning();
+    if (!row) throw new NotFoundException("Account head not found");
     return row;
   }
 
@@ -178,9 +198,18 @@ export class FinanceService {
         income: head.type === "income" ? money(value) : "0.00",
         expense: head.type === "expense" ? money(value) : "0.00",
         source: "manual",
+        origin: "manual",
       })
       .returning();
     return row;
+  }
+
+  async addIncome(tenantId: string, body: Record<string, unknown>) {
+    return this.addTypedEntry(tenantId, body, "income");
+  }
+
+  async addExpense(tenantId: string, body: Record<string, unknown>) {
+    return this.addTypedEntry(tenantId, body, "expense");
   }
 
   async statement(tenantId: string, fromRaw?: string, toRaw?: string) {
@@ -214,6 +243,7 @@ export class FinanceService {
       return { ...row, netBalance: money(balance) };
     });
     const base = income + expense;
+    const daily = this.dailySeries(from, to, rows);
     return {
       from,
       to,
@@ -223,7 +253,58 @@ export class FinanceService {
       incomePercent: base === 0 ? 0 : Math.round((income / base) * 1000) / 10,
       expensePercent: base === 0 ? 0 : Math.round((expense / base) * 1000) / 10,
       marginPercent: income === 0 ? 0 : Math.round(((income - expense) / income) * 1000) / 10,
+      dailyIncome: daily.income,
+      dailyExpense: daily.expense,
       ledger,
+    };
+  }
+
+  async resetBalance(tenantId: string, body: Record<string, unknown>) {
+    const from = dayKey(typeof body.from === "string" ? body.from : undefined, "start date");
+    const to = dayKey(typeof body.to === "string" ? body.to : undefined, "end date");
+    const snapshot = await this.statement(tenantId, from, to);
+    const net = Number(snapshot.net);
+    if (net === 0) throw new BadRequestException("The balance for this range is already zero.");
+    if (net > 0) {
+      return this.addTypedEntry(tenantId, { date: to, description: "Balance reset", amount: money(net) }, "expense", "reset_balance");
+    }
+    return this.addTypedEntry(tenantId, { date: to, description: "Balance reset", amount: money(Math.abs(net)) }, "income", "reset_balance");
+  }
+
+  async clearRange(tenantId: string, fromRaw?: string, toRaw?: string) {
+    const from = dayKey(fromRaw, "start date");
+    const to = dayKey(toRaw, "end date");
+    const rows = await this.db
+      .select({ id: statementEntries.id, source: statementEntries.source, origin: statementEntries.origin })
+      .from(statementEntries)
+      .where(and(eq(statementEntries.tenantId, tenantId), gte(statementEntries.entryDate, from), lte(statementEntries.entryDate, to)));
+    const removable = rows.filter(
+      (row) =>
+        row.source === "manual" &&
+        (row.origin === "add_income" || row.origin === "add_expense" || row.origin === "reset_balance" || row.origin === "manual"),
+    );
+    for (const row of removable) await this.deleteEntry(tenantId, row.id);
+    return { ok: true, removed: removable.length };
+  }
+
+  private dailySeries(from: string, to: string, rows: Array<{ entryDate: string; income: string; expense: string }>) {
+    const byDay = new Map<string, { income: number; expense: number }>();
+    for (const row of rows) {
+      const current = byDay.get(row.entryDate) ?? { income: 0, expense: 0 };
+      current.income += Number(row.income);
+      current.expense += Number(row.expense);
+      byDay.set(row.entryDate, current);
+    }
+    const days: string[] = [];
+    const cursor = new Date(`${from}T00:00:00Z`);
+    const end = new Date(`${to}T00:00:00Z`);
+    while (cursor.getTime() <= end.getTime()) {
+      days.push(cursor.toISOString().slice(0, 10));
+      cursor.setUTCDate(cursor.getUTCDate() + 1);
+    }
+    return {
+      income: days.map((date) => ({ date, amount: money(byDay.get(date)?.income ?? 0) })),
+      expense: days.map((date) => ({ date, amount: money(byDay.get(date)?.expense ?? 0) })),
     };
   }
 
@@ -331,8 +412,20 @@ export class FinanceService {
     const total = Math.round((Number(preview.monthlyFee) + extras.reduce((sum, value) => sum + value, 0) - Number(preview.discount)) * 100) / 100;
     const deposit = amount(body.deposit, "Deposit");
     const due = Math.round((total - deposit) * 100) / 100;
+    if (deposit > total) throw new BadRequestException("Payment cannot exceed the outstanding amount.");
+    const [settings] = await this.db.select().from(feeSettings).where(eq(feeSettings.tenantId, tenantId)).limit(1);
+    if (deposit < total && settings && !settings.allowPartial) throw new BadRequestException("Partial payments are turned off in fee settings.");
     const head = await this.ensureHead(tenantId, "Fee collection", "income");
     const description = `Fee Submission for ${monthLabel(preview.month)} of Student ID:- ${preview.registrationNo}`;
+    const [invoice] = await this.db
+      .select({ id: feeInvoices.id, total: feeInvoices.total, dueDate: feeInvoices.dueDate })
+      .from(feeInvoices)
+      .where(and(eq(feeInvoices.tenantId, tenantId), eq(feeInvoices.studentId, preview.studentId), eq(feeInvoices.feeMonth, preview.month), ne(feeInvoices.status, "cancelled")))
+      .limit(1);
+    const receiptNo = await this.feesDesk.nextReceipt(tenantId);
+    const method = typeof body.method === "string" && body.method.trim() ? body.method.trim() : "cash";
+    const reference = typeof body.reference === "string" ? body.reference.trim() : "";
+    const remarks = typeof body.remarks === "string" ? body.remarks.trim() : "";
 
     const payment = await this.db.transaction(async (tx) => {
       let statementEntryId: string | null = null;
@@ -347,6 +440,8 @@ export class FinanceService {
             income: money(deposit),
             expense: "0.00",
             source: "fee",
+            origin: "fee_collection",
+            reference: receiptNo,
           })
           .returning({ id: statementEntries.id });
         statementEntryId = entry.id;
@@ -373,8 +468,22 @@ export class FinanceService {
           total: money(total),
           deposit: money(deposit),
           due: money(due),
+          receiptNo,
+          method,
+          reference,
+          remarks,
+          status: "posted",
+          collectedBy: actor.id,
+          invoiceId: invoice?.id ?? null,
         })
         .returning();
+      if (invoice) {
+        const paidSoFar = (await this.deposited(tenantId, preview.studentId, preview.month)) + deposit;
+        const billed = Number(invoice.total);
+        let status = paidSoFar <= 0 ? "unpaid" : paidSoFar + 0.001 >= billed ? "paid" : "partial";
+        if (status !== "paid" && invoice.dueDate < today()) status = "overdue";
+        await tx.update(feeInvoices).set({ status }).where(eq(feeInvoices.id, invoice.id));
+      }
       return payment;
     });
     await this.audit.record(tenantId, actor, "fee_collected", `Fee collected for ${preview.name}, ${preview.month}, deposit ${money(deposit)}.`);
@@ -463,11 +572,35 @@ export class FinanceService {
       .where(and(eq(feePayments.id, id), eq(feePayments.tenantId, tenantId)))
       .limit(1);
     if (!payment) throw new NotFoundException("Fee payment not found");
-    await this.db.delete(feePayments).where(eq(feePayments.id, id));
-    if (payment.statementEntryId) {
-      await this.db.delete(statementEntries).where(eq(statementEntries.id, payment.statementEntryId));
-    }
-    return { ok: true };
+    if (payment.status === "reversed") throw new ConflictException("This payment is already reversed.");
+    const head = await this.ensureHead(tenantId, "Fee reversal", "expense");
+    await this.db.transaction(async (tx) => {
+      await tx.update(feePayments).set({ status: "reversed" }).where(eq(feePayments.id, id));
+      if (Number(payment.deposit) > 0) {
+        await tx.insert(statementEntries).values({
+          tenantId,
+          headId: head.id,
+          entryDate: today(),
+          description: `Fee reversal ${payment.receiptNo || payment.id}`,
+          income: "0.00",
+          expense: payment.deposit,
+          source: "fee",
+          origin: "fee_reversal",
+          reference: payment.receiptNo ?? "",
+        });
+      }
+      if (payment.invoiceId) {
+        const paid = await this.deposited(tenantId, payment.studentId, payment.feeMonth);
+        const remaining = Math.max(paid - Number(payment.deposit), 0);
+        const [invoice] = await tx.select().from(feeInvoices).where(eq(feeInvoices.id, payment.invoiceId)).limit(1);
+        if (invoice) {
+          let status = remaining <= 0 ? "unpaid" : remaining + 0.001 >= Number(invoice.total) ? "paid" : "partial";
+          if (status !== "paid" && invoice.dueDate < today()) status = "overdue";
+          await tx.update(feeInvoices).set({ status }).where(eq(feeInvoices.id, invoice.id));
+        }
+      }
+    });
+    return { ok: true, reversed: true };
   }
 
   async defaulters(tenantId: string, monthRaw: string) {
@@ -864,7 +997,7 @@ export class FinanceService {
     const [payment] = await this.db
       .select({ id: feePayments.id })
       .from(feePayments)
-      .where(and(eq(feePayments.tenantId, tenantId), eq(feePayments.studentId, studentId), eq(feePayments.feeMonth, month), sql`${feePayments.monthlyFee} > 0`))
+      .where(and(eq(feePayments.tenantId, tenantId), eq(feePayments.studentId, studentId), eq(feePayments.feeMonth, month), eq(feePayments.status, "posted"), sql`${feePayments.monthlyFee} > 0`))
       .limit(1);
     return Boolean(payment);
   }
@@ -1025,17 +1158,19 @@ export class FinanceService {
         registrationNo: students.registrationNo,
         name: students.name,
         className: classes.name,
+        status: feeInvoices.status,
+        id: feeInvoices.id,
       })
       .from(feeInvoices)
       .innerJoin(students, eq(students.id, feeInvoices.studentId))
       .innerJoin(classes, eq(classes.id, students.classId))
-      .where(eq(feeInvoices.tenantId, tenantId))
+      .where(and(eq(feeInvoices.tenantId, tenantId), ne(feeInvoices.status, "cancelled")))
       .orderBy(asc(feeInvoices.feeMonth), asc(students.registrationNo));
     const result = [];
     for (const row of rows) {
       const paid = await this.deposited(tenantId, row.studentId, row.feeMonth);
       const owing = Math.round((Number(row.total) - paid) * 100) / 100;
-      result.push({ receiptNo: row.receiptNo, registrationNo: row.registrationNo, name: row.name, className: row.className, month: row.feeMonth, total: row.total, deposited: money(paid), owing: money(owing) });
+      result.push({ id: row.id, receiptNo: row.receiptNo, registrationNo: row.registrationNo, name: row.name, className: row.className, month: row.feeMonth, total: row.total, deposited: money(paid), owing: money(owing), status: row.status });
     }
     return result;
   }
@@ -1141,8 +1276,13 @@ export class FinanceService {
             accountNumber: context.bank.accountNumber,
             instructions: context.bank.instructions,
             issuedOn: today(),
+            status: "unpaid",
           })
           .returning();
+        const extras = await this.feesDesk.extraStructures(tenantId, student.classId, context.month);
+        if (extras.length) {
+          await this.db.insert(feeInvoiceItems).values(extras.map((item) => ({ invoiceId: row.id, categoryId: item.categoryId, name: item.name, amount: item.amount })));
+        }
         return this.presentInvoice(row, student, context.instituteName, context.institutePhone, context.instituteLogo, context.lateFine);
       } catch (error) {
         const constraint = (error as { cause?: { constraint?: string }; constraint?: string }).cause?.constraint ?? (error as { constraint?: string }).constraint;
@@ -1163,7 +1303,7 @@ export class FinanceService {
     const [row] = await this.db
       .select({ deposit: sql<string>`coalesce(sum(${feePayments.deposit}), 0)` })
       .from(feePayments)
-      .where(and(eq(feePayments.tenantId, tenantId), eq(feePayments.studentId, studentId), eq(feePayments.feeMonth, month)));
+      .where(and(eq(feePayments.tenantId, tenantId), eq(feePayments.studentId, studentId), eq(feePayments.feeMonth, month), eq(feePayments.status, "posted")));
     return Number(row?.deposit ?? 0);
   }
 
@@ -1290,7 +1430,9 @@ export class FinanceService {
     const books = alreadyAdded ? 0 : Number(chosen?.books ?? 0);
     const uniform = alreadyAdded ? 0 : Number(chosen?.uniform ?? 0);
     const fine = alreadyAdded ? 0 : Number(chosen?.fine ?? 0);
-    const others = alreadyAdded ? 0 : Number(chosen?.others ?? 0);
+    const extras = alreadyAdded ? [] : await this.feesDesk.extraStructures(tenantId, student.classId, month);
+    const structureAmount = extras.reduce((sum, row) => sum + Number(row.amount), 0);
+    const others = alreadyAdded ? 0 : Number(chosen?.others ?? 0) + structureAmount;
     const previousBalance = Number(carry?.amount ?? 0);
     const subtotal = monthlyFee + admission + registration + art + transport + books + uniform + fine + others + previousBalance;
     const rawDiscount = alreadyAdded ? 0 : this.feeDiscount(student, monthlyFee);
@@ -1353,6 +1495,43 @@ export class FinanceService {
     return employee;
   }
 
+  private async addTypedEntry(
+    tenantId: string,
+    body: Record<string, unknown>,
+    type: "income" | "expense",
+    origin?: string,
+  ) {
+    const entryDate = this.requireDate(body.date, "Date");
+    const description = required(body.description, "Description");
+    const value = amount(body.amount, "Amount");
+    if (value <= 0) throw new BadRequestException("Amount must be greater than zero");
+    const label = type === "income" ? "Income" : "Expense";
+    const head = await this.ensureHead(tenantId, label, type);
+    const [row] = await this.db
+      .insert(statementEntries)
+      .values({
+        tenantId,
+        headId: head.id,
+        entryDate,
+        description,
+        income: type === "income" ? money(value) : "0.00",
+        expense: type === "expense" ? money(value) : "0.00",
+        source: "manual",
+        origin: origin ?? (type === "income" ? "add_income" : "add_expense"),
+        reference: origin === "reset_balance" ? "Balance reset" : type === "income" ? "Add Income" : "Add Expense",
+      })
+      .returning();
+    return row;
+  }
+
+  private requireDate(value: unknown, label: string) {
+    const date = required(value, label);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new BadRequestException("Choose a valid date");
+    const parsed = new Date(`${date}T00:00:00`);
+    if (Number.isNaN(parsed.getTime())) throw new BadRequestException("Choose a valid date");
+    return date;
+  }
+
   private async requireHead(tenantId: string, id: string) {
     const [head] = await this.db
       .select()
@@ -1370,7 +1549,33 @@ export class FinanceService {
       .where(and(eq(accountHeads.tenantId, tenantId), eq(accountHeads.name, name), eq(accountHeads.type, type)))
       .limit(1);
     if (existing) return existing;
-    const [created] = await this.db.insert(accountHeads).values({ tenantId, name, type }).returning();
+    const [created] = await this.db
+      .insert(accountHeads)
+      .values({ tenantId, name, type, serial: await this.nextHeadSerial(tenantId) })
+      .returning();
     return created;
+  }
+
+  private headType(value: unknown) {
+    const type = required(value, "Head type");
+    if (type !== "income" && type !== "expense") throw new BadRequestException("Head type must be Income or Expense");
+    return type;
+  }
+
+  private async assertUniqueName(tenantId: string, name: string, ignoreId?: string) {
+    const [existing] = await this.db
+      .select({ id: accountHeads.id })
+      .from(accountHeads)
+      .where(and(eq(accountHeads.tenantId, tenantId), eq(accountHeads.name, name)))
+      .limit(1);
+    if (existing && existing.id !== ignoreId) throw new ConflictException("An account head with this name already exists.");
+  }
+
+  private async nextHeadSerial(tenantId: string) {
+    const [row] = await this.db
+      .select({ n: sql<number>`coalesce(max(${accountHeads.serial}), 0)` })
+      .from(accountHeads)
+      .where(eq(accountHeads.tenantId, tenantId));
+    return Number(row?.n ?? 0) + 1;
   }
 }

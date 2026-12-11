@@ -11,6 +11,7 @@ import {
   admissionFormSettings,
   attendanceRecords,
   classes,
+  employeeFormSettings,
   employees,
   salaryPayments,
   families,
@@ -43,6 +44,18 @@ import { barcodeDataUrl } from "./barcode";
 import { familyEffectiveStatus, familyMatchesView, familySearchHay, type FamilyListView, type FamilyManualStatus } from "./family-status";
 
 const STAFF_ROLES = ["principal", "management_staff", "teacher", "accountant", "store_manager", "other"] as const;
+const STAFF_ROLE_LABELS: Record<(typeof STAFF_ROLES)[number], string> = {
+  principal: "Principal",
+  management_staff: "Management Staff",
+  teacher: "Teacher",
+  accountant: "Accountant",
+  store_manager: "Store Manager",
+  other: "Other",
+};
+
+function withStaffDesignation<T extends { staffRole: string }>(row: T) {
+  return { ...row, designation: STAFF_ROLE_LABELS[row.staffRole as (typeof STAFF_ROLES)[number]] ?? row.staffRole };
+}
 
 function required(value: unknown, label: string) {
   if (typeof value !== "string" || value.trim().length === 0) {
@@ -67,14 +80,17 @@ function ageInYears(dateOfBirth: string | null, today: string) {
   return age < 0 ? null : age;
 }
 
-function photo(value: unknown) {
+function photo(value: unknown, maxBytes = 100 * 1024 * 1024) {
   if (value === undefined || value === "") return undefined;
   if (value === null) return null;
   if (typeof value !== "string") throw new BadRequestException("Photo must be a JPG, PNG, GIF, or WEBP");
   const match = value.match(/^data:(image\/(?:jpeg|png|gif|webp));base64,([A-Za-z0-9+/=]+)$/);
   if (!match) throw new BadRequestException("Photo must be a JPG, PNG, GIF, or WEBP");
   const bytes = Math.floor((match[2].length * 3) / 4);
-  if (bytes > 100 * 1024 * 1024) throw new BadRequestException("Photo must be 100 MB or smaller");
+  if (bytes > maxBytes) {
+    const label = maxBytes >= 1024 * 1024 ? `${Math.round(maxBytes / (1024 * 1024))} MB` : `${Math.round(maxBytes / 1024)} KB`;
+    throw new BadRequestException(`Photo must be ${label} or smaller`);
+  }
   return value;
 }
 
@@ -84,6 +100,15 @@ function money(value: unknown, label: string) {
     throw new BadRequestException(`${label} must be zero or more`);
   }
   return amount.toFixed(2);
+}
+
+function isoDate(value: unknown, label: string, requiredField = false) {
+  const raw = requiredField ? required(value, label) : optional(value);
+  if (!raw) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw) || Number.isNaN(Date.parse(`${raw}T00:00:00`))) {
+    throw new BadRequestException(`${label} must be a valid date`);
+  }
+  return raw;
 }
 
 @Injectable()
@@ -115,10 +140,11 @@ export class SchoolService {
     };
   }
 
-  staffCards(tenantId: string) {
-    return this.db
+  async staffCards(tenantId: string) {
+    const rows = await this.db
       .select({
         id: employees.id,
+        staffCode: employees.staffCode,
         name: employees.name,
         phone: employees.phone,
         joiningDate: employees.joiningDate,
@@ -129,6 +155,7 @@ export class SchoolService {
       .from(employees)
       .where(eq(employees.tenantId, tenantId))
       .orderBy(asc(employees.name));
+    return rows.map(withStaffDesignation);
   }
 
   async employeeReport(tenantId: string) {
@@ -172,7 +199,7 @@ export class SchoolService {
       const paid = payments.filter((row) => row.employeeId === person.id);
       const attendance = marks.filter((row) => row.employeeId === person.id);
       return {
-        ...person,
+        ...withStaffDesignation(person),
         password: null,
         passwordNote: person.portalUsername ? "This password was shown once and is not stored." : "No portal login.",
         salaryStatus: paid.length ? "SALARY RECEIVED" : "SALARY NOT RECEIVED",
@@ -187,73 +214,188 @@ export class SchoolService {
     });
   }
 
-  listEmployees(tenantId: string) {
-    return this.db.select().from(employees).where(eq(employees.tenantId, tenantId)).orderBy(employees.name);
+  async listEmployees(tenantId: string) {
+    const rows = await this.db.select().from(employees).where(eq(employees.tenantId, tenantId)).orderBy(employees.name);
+    return rows.map(withStaffDesignation);
   }
 
-  async createEmployee(tenantId: string, body: Record<string, unknown>) {
-    const role = required(body.staffRole, "Role");
+  async getEmployee(tenantId: string, id: string) {
+    const [row] = await this.db
+      .select()
+      .from(employees)
+      .where(and(eq(employees.id, id), eq(employees.tenantId, tenantId)))
+      .limit(1);
+    if (!row) throw new NotFoundException("Employee not found");
+    return withStaffDesignation(row);
+  }
+
+  async listEmployeeLogins(tenantId: string) {
+    const rows = await this.db
+      .select({
+        id: employees.id,
+        staffCode: employees.staffCode,
+        name: employees.name,
+        staffRole: employees.staffRole,
+        phone: employees.phone,
+        username: employees.portalUsername,
+        hasPassword: sql<boolean>`${employees.portalPasswordHash} is not null`,
+      })
+      .from(employees)
+      .where(eq(employees.tenantId, tenantId))
+      .orderBy(asc(employees.name));
+    return { rows: rows.map((row) => ({ ...row, hasPassword: Boolean(row.hasPassword) })) };
+  }
+
+  async saveEmployeePortal(tenantId: string, id: string, body: Record<string, unknown>) {
+    await this.requireEmployee(tenantId, id);
+    const username = required(body.username, "Username").trim();
+    if (!/^[a-zA-Z0-9]{1,32}$/.test(username)) throw new BadRequestException("Use 1 to 32 letters or numbers");
+    const [studentClash] = await this.db
+      .select({ id: students.id })
+      .from(students)
+      .where(and(eq(students.tenantId, tenantId), sql`lower(${students.portalUsername}) = ${username.toLowerCase()}`))
+      .limit(1);
+    if (studentClash) throw new ConflictException("That username is already used.");
+    const [staffClash] = await this.db
+      .select({ id: employees.id, portalPasswordHash: employees.portalPasswordHash })
+      .from(employees)
+      .where(and(eq(employees.tenantId, tenantId), sql`lower(${employees.portalUsername}) = ${username.toLowerCase()}`))
+      .limit(1);
+    if (staffClash && staffClash.id !== id) throw new ConflictException("That username is already used.");
+    const current = staffClash?.id === id ? staffClash : (await this.db.select({ portalPasswordHash: employees.portalPasswordHash }).from(employees).where(eq(employees.id, id)).limit(1))[0];
+    const supplied = typeof body.password === "string" ? body.password.trim() : "";
+    let password: string | null = null;
+    let passwordHash: string | undefined;
+    if (supplied) {
+      if (supplied.length < 6 || supplied.length > 64) throw new BadRequestException("Password must be 6 to 64 characters");
+      passwordHash = hashPassword(supplied);
+      password = supplied;
+    } else if (!current?.portalPasswordHash) {
+      password = this.oneTimePortalPassword();
+      passwordHash = hashPassword(password);
+    }
+    await this.db
+      .update(employees)
+      .set({
+        portalUsername: username,
+        ...(passwordHash ? { portalPasswordHash: passwordHash } : {}),
+      })
+      .where(and(eq(employees.id, id), eq(employees.tenantId, tenantId)));
+    return {
+      username,
+      password,
+      hasPassword: true,
+      passwordNote: password
+        ? "This password is shown once. It is not stored in plain text."
+        : "Username saved. The password was not changed.",
+    };
+  }
+
+  async employeeFormSettings(tenantId: string) {
+    if (!tableReady(employeeFormSettings)) return { hiddenFields: [] as string[] };
+    try {
+      const [row] = await this.db.select().from(employeeFormSettings).where(eq(employeeFormSettings.tenantId, tenantId)).limit(1);
+      if (row) return { hiddenFields: row.hiddenFields ?? [] };
+      const [created] = await this.db.insert(employeeFormSettings).values({ tenantId, hiddenFields: [] }).returning();
+      return { hiddenFields: created?.hiddenFields ?? [] };
+    } catch (error) {
+      if (schemaUnavailable(error)) return { hiddenFields: [] as string[] };
+      throw error;
+    }
+  }
+
+  async saveEmployeeFormSettings(tenantId: string, body: Record<string, unknown>) {
+    const hiddenFields = Array.isArray(body.hiddenFields)
+      ? body.hiddenFields.filter((item): item is string => typeof item === "string")
+      : [];
+    if (!tableReady(employeeFormSettings)) return { hiddenFields };
+    await this.employeeFormSettings(tenantId);
+    const [row] = await this.db
+      .update(employeeFormSettings)
+      .set({ hiddenFields, updatedAt: new Date() })
+      .where(eq(employeeFormSettings.tenantId, tenantId))
+      .returning();
+    return { hiddenFields: row?.hiddenFields ?? hiddenFields };
+  }
+
+  private async nextStaffCode(tenantId: string) {
+    const rows = await this.db.select({ staffCode: employees.staffCode }).from(employees).where(eq(employees.tenantId, tenantId));
+    let max = 0;
+    for (const row of rows) {
+      const match = /^EMP-(\d+)$/i.exec(row.staffCode ?? "");
+      if (match) max = Math.max(max, Number(match[1]));
+    }
+    return `EMP-${String(max + 1).padStart(4, "0")}`;
+  }
+
+  private staffValues(body: Record<string, unknown>, photoUrl: string | null | undefined) {
+    const role = required(body.staffRole, "Employee role");
     if (!STAFF_ROLES.includes(role as (typeof STAFF_ROLES)[number])) {
       throw new BadRequestException("Choose a valid role");
     }
+    const gender = optional(body.gender);
+    if (gender && gender !== "male" && gender !== "female" && gender !== "other") {
+      throw new BadRequestException("Gender must be male, female, or other");
+    }
+    const bloodGroup = optional(body.bloodGroup);
+    const bloodGroups = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"];
+    if (bloodGroup && !bloodGroups.includes(bloodGroup)) {
+      throw new BadRequestException("Choose a valid blood group");
+    }
+    const email = optional(body.email);
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      throw new BadRequestException("Enter a valid email address");
+    }
+    const religion = optional(body.religion);
+    const religions = ["Hinduism", "Buddhism", "Islam", "Christianity", "Kirat", "Sikhism", "Other"];
+    if (religion && !religions.includes(religion)) {
+      throw new BadRequestException("Choose a valid religion");
+    }
+    return {
+      name: required(body.name, "Employee name"),
+      phone: optional(body.phone) ?? "",
+      joiningDate: isoDate(body.joiningDate, "Date of joining", true) as string,
+      staffRole: role as (typeof STAFF_ROLES)[number],
+      monthlySalary: money(body.monthlySalary, "Monthly salary"),
+      fatherOrHusband: optional(body.fatherOrHusband),
+      nationalId: optional(body.nationalId),
+      education: optional(body.education),
+      gender,
+      religion,
+      bloodGroup,
+      experience: optional(body.experience),
+      email,
+      dateOfBirth: isoDate(body.dateOfBirth, "Date of birth"),
+      address: optional(body.address),
+      showOnWebsite: body.showOnWebsite === true || body.showOnWebsite === "true",
+      ...(photoUrl !== undefined ? { photoUrl } : {}),
+    };
+  }
+
+  async createEmployee(tenantId: string, body: Record<string, unknown>) {
     const [row] = await this.db
       .insert(employees)
       .values({
         tenantId,
-        name: required(body.name, "Name"),
-        phone: required(body.phone, "Phone"),
-        joiningDate: required(body.joiningDate, "Joining date"),
-        staffRole: role as (typeof STAFF_ROLES)[number],
-        monthlySalary: money(body.monthlySalary, "Monthly salary"),
-        fatherOrHusband: optional(body.fatherOrHusband),
-        nationalId: optional(body.nationalId),
-        education: optional(body.education),
-        gender: optional(body.gender),
-        religion: optional(body.religion),
-        bloodGroup: optional(body.bloodGroup),
-        experience: optional(body.experience),
-        email: optional(body.email),
-        dateOfBirth: optional(body.dateOfBirth),
-        address: optional(body.address),
-        showOnWebsite: body.showOnWebsite === true || body.showOnWebsite === "true",
-        photoUrl: photo(body.photoUrl) ?? null,
+        staffCode: await this.nextStaffCode(tenantId),
+        ...this.staffValues(body, photo(body.photoUrl, 100 * 1024) ?? null),
       })
       .returning();
-    return row;
+    return withStaffDesignation(row);
   }
 
   async updateEmployee(tenantId: string, id: string, body: Record<string, unknown>) {
     await this.requireEmployee(tenantId, id);
-    const role = required(body.staffRole, "Role");
-    if (!STAFF_ROLES.includes(role as (typeof STAFF_ROLES)[number])) {
-      throw new BadRequestException("Choose a valid role");
-    }
     const status = body.status === "inactive" ? "inactive" : "active";
     const [row] = await this.db
       .update(employees)
       .set({
-        name: required(body.name, "Name"),
-        phone: required(body.phone, "Phone"),
-        joiningDate: required(body.joiningDate, "Joining date"),
-        staffRole: role as (typeof STAFF_ROLES)[number],
-        monthlySalary: money(body.monthlySalary, "Monthly salary"),
-        fatherOrHusband: optional(body.fatherOrHusband),
-        nationalId: optional(body.nationalId),
-        education: optional(body.education),
-        gender: optional(body.gender),
-        religion: optional(body.religion),
-        bloodGroup: optional(body.bloodGroup),
-        experience: optional(body.experience),
-        email: optional(body.email),
-        dateOfBirth: optional(body.dateOfBirth),
-        address: optional(body.address),
-        showOnWebsite: body.showOnWebsite === true || body.showOnWebsite === "true",
+        ...this.staffValues(body, photo(body.photoUrl, 100 * 1024)),
         status,
-        ...(photo(body.photoUrl) !== undefined ? { photoUrl: photo(body.photoUrl) } : {}),
       })
       .where(and(eq(employees.id, id), eq(employees.tenantId, tenantId)))
       .returning();
-    return row;
+    return withStaffDesignation(row);
   }
 
   async deleteEmployee(tenantId: string, id: string) {

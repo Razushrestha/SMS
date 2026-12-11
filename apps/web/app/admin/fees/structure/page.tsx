@@ -20,6 +20,10 @@ type Row = {
   total: string;
 };
 
+type Plan = { id: string; name: string; categoryId: string; categoryName: string; classId: string | null; className: string | null; amount: string; frequency: string; dueDay: number; active: boolean };
+type Category = { id: string; name: string };
+type ClassRow = { id: string; name: string };
+
 function thisMonth() {
   const date = new Date();
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
@@ -30,11 +34,17 @@ export default function FeeStructurePage() {
   const [month, setMonth] = useState(thisMonth());
   const [institute, setInstitute] = useState<Institute | null>(null);
   const [error, setError] = useState("");
+  const [plans, setPlans] = useState<Plan[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [classes, setClasses] = useState<ClassRow[]>([]);
 
   useEffect(() => {
-    api<{ institute: Institute }>("/institute")
-      .then((profile) => setInstitute(profile.institute))
-      .catch((err: Error) => setError(err.message));
+    Promise.all([
+      api<{ institute: Institute }>("/institute").then((profile) => setInstitute(profile.institute)),
+      api<Plan[]>("/fees/plans").then(setPlans),
+      api<Category[]>("/fees/categories").then(setCategories),
+      api<ClassRow[]>("/classes").then(setClasses),
+    ]).catch((err: Error) => setError(err.message));
   }, []);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
@@ -53,7 +63,7 @@ export default function FeeStructurePage() {
   return (
     <PageChrome
       icon="fa-light fa-sitemap"
-      crumbs={[{ label: "Fees", href: "/admin/fees" }, { label: "Fee Structure" }]}
+      crumbs={[{ label: "Fee Configuration", href: "/admin/fees/structure" }, { label: "Fee Structure" }]}
       actions={<Link className="esk-btn-ghost print:hidden" href="/admin/fees">Collect fees</Link>}
     >
       <p className="mb-3 max-w-2xl text-sm text-[var(--esk-muted)] print:hidden">Class monthly fee plus the particular that applies to the whole class. Student discounts and previous balances are added on the invoice.</p>
@@ -120,6 +130,69 @@ export default function FeeStructurePage() {
           )}
         </div>
       ) : null}
+      <div className="fm-split print:hidden mt-6">
+        <form
+          className="fm-form"
+          onSubmit={async (event) => {
+            event.preventDefault();
+            setError("");
+            try {
+              await api("/fees/plans", { method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(event.currentTarget).entries())) });
+              event.currentTarget.reset();
+              setPlans(await api<Plan[]>("/fees/plans"));
+            } catch (err) {
+              setError(err instanceof Error ? err.message : "Could not save the structure");
+            }
+          }}
+        >
+          <h3>Named fee structures</h3>
+          <p className="fm-hint">Changing a structure does not rewrite invoices already issued.</p>
+          <label>Fee name<input name="name" required /></label>
+          <label>Category
+            <select name="categoryId" required>
+              <option value="">Select</option>
+              {categories.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          </label>
+          <label>Class
+            <select name="classId">
+              <option value="">All classes</option>
+              {classes.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          </label>
+          <label>Amount<input name="amount" type="number" min="0" step="0.01" required /></label>
+          <label>Frequency
+            <select name="frequency" defaultValue="monthly">
+              <option value="monthly">Monthly</option>
+              <option value="quarterly">Quarterly</option>
+              <option value="half_yearly">Half-yearly</option>
+              <option value="yearly">Yearly</option>
+              <option value="one_time">One-time</option>
+            </select>
+          </label>
+          <label>Due day<input name="dueDay" type="number" min="1" max="28" defaultValue={10} /></label>
+          <button className="esk-btn-primary" type="submit">Save structure</button>
+        </form>
+        <section className="fm-table">
+          <table>
+            <thead><tr><th>Name</th><th>Category</th><th>Class</th><th>Amount</th><th>Frequency</th><th /></tr></thead>
+            <tbody>
+              {plans.length === 0 ? <tr><td colSpan={6}>No named structures yet. Class monthly fees still apply.</td></tr> : plans.map((plan) => (
+                <tr key={plan.id}>
+                  <td>{plan.name}</td>
+                  <td>{plan.categoryName}</td>
+                  <td>{plan.className || "All"}</td>
+                  <td>{plan.amount}</td>
+                  <td>{plan.frequency}</td>
+                  <td>
+                    <button type="button" onClick={() => api(`/fees/plans/${plan.id}/duplicate`, { method: "POST" }).then(() => api<Plan[]>("/fees/plans").then(setPlans))}>Duplicate</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      </div>
     </PageChrome>
   );
 }

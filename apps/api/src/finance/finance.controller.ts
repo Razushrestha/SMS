@@ -18,6 +18,11 @@ export class FinanceController {
     return this.finance.createHead(user.tenantId, body);
   }
 
+  @Patch("account-heads/:id")
+  updateHead(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: Record<string, unknown>) {
+    return this.finance.updateHead(user.tenantId, id, body);
+  }
+
   @Delete("account-heads/:id")
   deleteHead(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     return this.finance.deleteHead(user.tenantId, id);
@@ -28,9 +33,29 @@ export class FinanceController {
     return this.finance.addManual(user.tenantId, body);
   }
 
+  @Post("statement/income")
+  addIncome(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.finance.addIncome(user.tenantId, body);
+  }
+
+  @Post("statement/expense")
+  addExpense(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.finance.addExpense(user.tenantId, body);
+  }
+
   @Get("statement")
   statement(@CurrentUser() user: AuthUser, @Query("from") from?: string, @Query("to") to?: string) {
     return this.finance.statement(user.tenantId, from, to);
+  }
+
+  @Post("statement/reset-balance")
+  resetBalance(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.finance.resetBalance(user.tenantId, body);
+  }
+
+  @Post("statement/clear")
+  clearRange(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.finance.clearRange(user.tenantId, typeof body.from === "string" ? body.from : undefined, typeof body.to === "string" ? body.to : undefined);
   }
 
   @Get("statement/report")

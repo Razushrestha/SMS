@@ -24,8 +24,8 @@ export const menusByRole: Record<string, string[]> = {
   accountant: ["/admin", "/admin/assistant", "/admin/students", "/admin/families", "/admin/accounts", "/admin/fees", "/admin/salary", "/admin/sms", "/admin/reports", "/admin/audit", "/admin/settings/account"],
   store_manager: ["/admin", "/admin/assistant", "/admin/students", "/admin/store", "/admin/settings/account"],
   employee: ["/admin", "/admin/assistant", "/admin/attendance", "/admin/messages", "/admin/gps/drive", "/admin/settings/account"],
-  student: ["/admin", "/admin/students/letter", "/admin/fees/slips", "/admin/timetable", "/admin/report-cards", "/admin/tests", "/admin/exams", "/admin/homework", "/admin/store", "/admin/messages", "/admin/live", "/admin/settings/account"],
-  parent: ["/admin", "/admin/attendance", "/admin/fees/slips", "/admin/timetable", "/admin/report-cards", "/admin/tests", "/admin/exams", "/admin/homework", "/admin/messages", "/admin/gps", "/admin/settings/account"],
+  student: ["/admin", "/admin/students/letter", "/admin/fees/slips", "/admin/fees/portal", "/admin/timetable", "/admin/report-cards", "/admin/tests", "/admin/exams", "/admin/homework", "/admin/store", "/admin/messages", "/admin/live", "/admin/settings/account"],
+  parent: ["/admin", "/admin/attendance", "/admin/fees/slips", "/admin/fees/portal", "/admin/timetable", "/admin/report-cards", "/admin/tests", "/admin/exams", "/admin/homework", "/admin/messages", "/admin/gps", "/admin/settings/account"],
 };
 
 export function roleLabel(role: string) {
@@ -41,13 +41,13 @@ export function canOpen(role: string, path: string) {
     if (clean === "/admin") return true;
     if (/^\/admin\/students\/[^/]+\/letter$/.test(clean)) return true;
     if (clean === "/admin/live" || clean.startsWith("/admin/live/")) return true;
-    if (clean === "/admin/timetable" || clean.startsWith("/admin/timetable/")) return true;
+    if (clean === "/admin/timetable") return true;
     return (menusByRole.student ?? []).some((menu) => menu !== "/admin" && clean === menu);
   }
   if (role === "parent") {
     if (clean === "/admin") return true;
     if (clean === "/admin/gps" || clean.startsWith("/admin/gps/")) return true;
-    if (clean === "/admin/timetable" || clean.startsWith("/admin/timetable/")) return true;
+    if (clean === "/admin/timetable") return true;
     return (menusByRole.parent ?? []).some((menu) => menu !== "/admin" && clean === menu);
   }
   const menus = menusByRole[role] ?? [];

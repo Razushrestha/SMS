@@ -78,24 +78,55 @@ try {
     [tenantId],
   );
 
-  let employee = await client.query(
-    "select id from employees where tenant_id = $1 and lower(portal_username) = $2 limit 1",
-    [tenantId, EMPLOYEE_USER],
-  );
-  if (!employee.rows[0]) {
-    employee = await client.query(
-      `insert into employees (tenant_id, name, phone, joining_date, staff_role, monthly_salary, portal_username, portal_password_hash, status)
-       values ($1, $2, $3, current_date, 'teacher', 25000, $4, $5, 'active')
-       returning id`,
-      [tenantId, "Raju Teacher", "9810000100", EMPLOYEE_USER, hashPassword("raju1")],
-    );
-  } else {
-    await client.query("update employees set portal_password_hash = $1, status = 'active' where id = $2", [
-      hashPassword("raju1"),
-      employee.rows[0].id,
-    ]);
+  async function nextStaffCode() {
+    const codes = await client.query("select staff_code from employees where tenant_id = $1", [tenantId]);
+    let max = 0;
+    for (const row of codes.rows) {
+      const match = /^EMP-(\d+)$/i.exec(row.staff_code ?? "");
+      if (match) max = Math.max(max, Number(match[1]));
+    }
+    return `EMP-${String(max + 1).padStart(4, "0")}`;
   }
-  const teacherId = employee.rows[0].id;
+
+  async function ensureEmployee({ name, role, phone, username, password, code }) {
+    const found = await client.query(
+      "select id from employees where tenant_id = $1 and (lower(portal_username) = $2 or lower(name) = $3) limit 1",
+      [tenantId, username, name.toLowerCase()],
+    );
+    if (found.rows[0]) {
+      await client.query(
+        `update employees set name = $1, staff_role = $2, phone = $3, portal_username = $4, portal_password_hash = $5, status = 'active',
+          staff_code = coalesce(nullif(staff_code, ''), $6)
+         where id = $7`,
+        [name, role, phone, username, hashPassword(password), code, found.rows[0].id],
+      );
+      return found.rows[0].id;
+    }
+    const created = await client.query(
+      `insert into employees (tenant_id, staff_code, name, phone, joining_date, staff_role, monthly_salary, portal_username, portal_password_hash, status)
+       values ($1, $2, $3, $4, current_date, $5, 25000, $6, $7, 'active')
+       returning id`,
+      [tenantId, code || (await nextStaffCode()), name, phone, role, username, hashPassword(password)],
+    );
+    return created.rows[0].id;
+  }
+
+  await ensureEmployee({
+    name: "raju shrestha",
+    role: "principal",
+    phone: "9810000100",
+    username: EMPLOYEE_USER,
+    password: "raju1",
+    code: "EMP-0001",
+  });
+  const teacherId = await ensureEmployee({
+    name: "Rama",
+    role: "teacher",
+    phone: "9810000101",
+    username: "rama1",
+    password: "rama1",
+    code: "EMP-0002",
+  });
 
   async function ensureClass(name) {
     const found = await client.query("select id from classes where tenant_id = $1 and name = $2 limit 1", [tenantId, name]);

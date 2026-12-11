@@ -388,6 +388,22 @@ export default function InvoicesPage() {
                 <span>Checked By</span>
                 <span>Accounts Department</span>
               </div>
+              {copy === "Institute" ? (
+                <div className="print:hidden mt-3">
+                  <button
+                    type="button"
+                    className="esk-btn-ghost"
+                    onClick={() => {
+                      if (!confirm("Cancel this unpaid invoice?")) return;
+                      api(`/fees/invoices/${slip.id}/cancel`, { method: "POST" })
+                        .then(() => setNote("Invoice cancelled. You can generate a replacement for the same month."))
+                        .catch((err: Error) => setError(err.message));
+                    }}
+                  >
+                    Cancel invoice
+                  </button>
+                </div>
+              ) : null}
             </article>
           ))}
         </div>

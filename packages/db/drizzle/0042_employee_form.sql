@@ -1,0 +1,1 @@
+ALTER TABLE "employees" ALTER COLUMN "phone" SET DEFAULT '';
