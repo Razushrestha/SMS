@@ -89,24 +89,42 @@ try {
   }
 
   async function ensureEmployee({ name, role, phone, username, password, code }) {
-    const found = await client.query(
-      "select id from employees where tenant_id = $1 and (lower(coalesce(portal_username, '')) = $2 or lower(name) = $3 or staff_code = $4) limit 1",
-      [tenantId, username, name.toLowerCase(), code || ""],
+    const userMatch = await client.query(
+      "select id from employees where tenant_id = $1 and lower(coalesce(portal_username, '')) = $2 limit 1",
+      [tenantId, username.toLowerCase()],
     );
-    if (found.rows[0]) {
-      await client.query(
-        `update employees set name = $1, staff_role = $2, phone = $3, portal_username = $4, portal_password_hash = $5, status = 'active',
-          staff_code = coalesce(nullif(staff_code, ''), $6)
-         where id = $7`,
-        [name, role, phone, username, hashPassword(password), code, found.rows[0].id],
+    let row = userMatch.rows[0];
+    if (!row) {
+      const nameMatch = await client.query(
+        "select id from employees where tenant_id = $1 and lower(name) = $2 and (portal_username is null or portal_username = '') limit 1",
+        [tenantId, name.toLowerCase()],
       );
-      return found.rows[0].id;
+      row = nameMatch.rows[0];
     }
+    if (!row && code) {
+      const codeMatch = await client.query(
+        "select id from employees where tenant_id = $1 and staff_code = $2 and (portal_username is null or portal_username = '') limit 1",
+        [tenantId, code],
+      );
+      row = codeMatch.rows[0];
+    }
+    if (row) {
+      await client.query(
+        `update employees set name = $1, staff_role = $2, phone = $3, portal_username = $4, portal_password_hash = $5, status = 'active'
+         where id = $6`,
+        [name, role, phone, username, hashPassword(password), row.id],
+      );
+      return row.id;
+    }
+    const taken = code
+      ? await client.query("select 1 from employees where tenant_id = $1 and staff_code = $2", [tenantId, code])
+      : { rows: [] };
+    const staffCode = code && taken.rows.length === 0 ? code : await nextStaffCode();
     const created = await client.query(
       `insert into employees (tenant_id, staff_code, name, phone, joining_date, staff_role, monthly_salary, portal_username, portal_password_hash, status)
        values ($1, $2, $3, $4, current_date, $5, 25000, $6, $7, 'active')
        returning id`,
-      [tenantId, code || (await nextStaffCode()), name, phone, role, username, hashPassword(password)],
+      [tenantId, staffCode, name, phone, role, username, hashPassword(password)],
     );
     return created.rows[0].id;
   }
