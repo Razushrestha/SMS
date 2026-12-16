@@ -108,8 +108,12 @@ export class CampusController {
   }
 
   @Get("timetable/class/:classId")
-  classTimetable(@CurrentUser() user: AuthUser, @Param("classId") classId: string) {
-    return this.timetable.classTimetable(user.tenantId, classId, user);
+  classTimetable(
+    @CurrentUser() user: AuthUser,
+    @Param("classId") classId: string,
+    @Query("sectionId") sectionId?: string,
+  ) {
+    return this.timetable.classTimetable(user.tenantId, classId, user, sectionId);
   }
 
   @Post("timetable/archive")

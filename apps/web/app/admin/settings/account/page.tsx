@@ -127,7 +127,7 @@ export default function AccountPage() {
   return (
     <PageChrome
       icon="fa-light fa-user-gear"
-      crumbs={isAdmin ? [{ label: "General Settings", href: "/admin/settings/institute" }, { label: "Account" }] : [{ label: "Account Settings" }]}
+      crumbs={isAdmin ? [{ label: "Administration", href: "/admin/administration/setup" }, { label: "Admin Setup", href: "/admin/administration/setup" }, { label: "Account" }] : [{ label: "Account Settings" }]}
       actions={isAdmin ? <Link className="esk-btn-ghost" href="/admin/settings/institute">Institute profile</Link> : undefined}
     >
       {isPortal ? <StudentPanelHead title="Account Settings" hint={`${account.user.name} · ${institute.name}`} /> : null}

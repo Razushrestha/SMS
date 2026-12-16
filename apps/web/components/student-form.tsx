@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, type ReactNode, useEffect, useMemo, useState } from "react";
+import { FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { PageChrome } from "@/components/page-chrome";
 import { api } from "@/lib/api";
@@ -9,7 +9,40 @@ import { readPhoto } from "@/lib/photo";
 import { religions } from "@/lib/school";
 
 type ClassRow = { id: string; name: string };
-type Family = { id: string; name: string; code?: string };
+type Family = {
+  id: string;
+  name: string;
+  code?: string;
+  guardianName?: string | null;
+  manualStatus?: string;
+  status?: string;
+  members?: string[];
+  guardians?: Array<{ name: string }>;
+};
+
+function familyList(data: unknown): Family[] {
+  const source = data && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>) : null;
+  const nested = source?.rows ?? source?.data ?? source?.families;
+  const rows = Array.isArray(data) ? data : Array.isArray(nested) ? nested : [];
+  const seen = new Set<string>();
+  return rows.filter((row): row is Family => {
+    if (!row || typeof row !== "object" || !("id" in row) || !row.id) return false;
+    const item = row as Family;
+    if (seen.has(item.id)) return false;
+    if (item.manualStatus === "inactive" || item.status === "inactive") return false;
+    seen.add(item.id);
+    return true;
+  });
+}
+
+function familyLabel(family: Family) {
+  const members = family.members?.length
+    ? family.members
+    : family.guardians?.map((row) => row.name).filter(Boolean) ?? [];
+  const who = [family.guardianName, ...members].filter((name, index, all) => name && all.indexOf(name) === index);
+  const detail = who.length ? ` · ${who.join(", ")}` : "";
+  return family.code ? `${family.code} · ${family.name}${detail}` : `${family.name}${detail}`;
+}
 type Student = Record<string, string | null> & { id?: string; registrationNo: string; classId: string; status?: string };
 type Settings = { hiddenFields: string[] };
 
@@ -81,18 +114,20 @@ export function StudentForm({ student }: { student?: Student }) {
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [ready, setReady] = useState(false);
 
   async function loadMeta() {
     setError("");
     const [classResult, familyResult, metaResult] = await Promise.allSettled([
       api<ClassRow[]>("/classes"),
-      api<Family[]>("/families"),
+      api<unknown>("/families"),
       api<{ lastRegistration: string | null; settings: Settings }>("/students/meta"),
     ]);
     if (classResult.status === "fulfilled") setClasses(classResult.value);
     else setError(classResult.reason instanceof Error ? classResult.reason.message : "Could not load classes");
-    if (familyResult.status === "fulfilled") setFamilies(familyResult.value);
+    if (familyResult.status === "fulfilled") setFamilies(familyList(familyResult.value));
+    else setFamilies([]);
     if (metaResult.status === "fulfilled") {
       setLastRegistration(metaResult.value.lastRegistration);
       setHiddenFields(metaResult.value.settings?.hiddenFields ?? []);
@@ -127,7 +162,8 @@ export function StudentForm({ student }: { student?: Student }) {
         method: "POST",
         body: JSON.stringify({ name: familyName, phone: familyPhone }),
       });
-      setFamilies((current) => [...current, saved].sort((a, b) => a.name.localeCompare(b.name)));
+      const listed = familyList(await api<unknown>("/families"));
+      setFamilies(listed.length ? listed : familyList([saved]));
       setFamilyId(saved.id);
       setFamilyOpen(false);
       setFamilyName("");
@@ -140,6 +176,9 @@ export function StudentForm({ student }: { student?: Student }) {
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
     setError("");
     setNote("");
     const form = event.currentTarget;
@@ -151,19 +190,27 @@ export function StudentForm({ student }: { student?: Student }) {
     delete body.removePhoto;
     body.familyId = familyId;
     body.discountType = "percent";
-    setSaving(true);
+    const discountRaw = String(body.discountPercent ?? "").trim();
+    if (!/^\d+(?:\.\d{1,2})?$/.test(discountRaw) || Number(discountRaw) > 100) {
+      savingRef.current = false;
+      setSaving(false);
+      setError("Discount percent must be between 0 and 100");
+      return;
+    }
     try {
       if (student?.id) {
         await api(`/students/${student.id}`, { method: "PATCH", body: JSON.stringify(body) });
         setNote("Student updated.");
+        savingRef.current = false;
+        setSaving(false);
       } else {
         await api("/students", { method: "POST", body: JSON.stringify(body) });
         router.push("/admin/students");
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save the student");
-    } finally {
+      savingRef.current = false;
       setSaving(false);
+      setError(err instanceof Error ? err.message : "Could not save the student");
     }
   }
 
@@ -219,7 +266,15 @@ export function StudentForm({ student }: { student?: Student }) {
               <input name="admissionDate" type="date" defaultValue={student?.admissionDate ?? today()} required />
             </Field>
             <Field label="Discount in fee *">
-              <input name="discountPercent" type="number" min="0" max="100" step="0.01" defaultValue={student?.discountPercent ?? ""} placeholder="In %" required />
+              <input
+                name="discountPercent"
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                defaultValue={student?.discountPercent ?? ""}
+                placeholder="0 to 100"
+                required
+              />
             </Field>
             <Field label="Mobile for SMS/WhatsApp" hide={!shown("smsPhone")}>
               <input name="smsPhone" defaultValue={student?.smsPhone ?? ""} placeholder="e.g +44xxxxxxxxxx" />
@@ -292,7 +347,9 @@ export function StudentForm({ student }: { student?: Student }) {
             <Field label="Select family" hide={!shown("familyId")}>
               <select name="familyId" value={familyId} onChange={(event) => setFamilyId(event.target.value)}>
                 <option value="">Select</option>
-                {families.map((family) => <option key={family.id} value={family.id}>{family.code ? `${family.code} · ${family.name}` : family.name}</option>)}
+                {families.map((family) => (
+                  <option key={family.id} value={family.id}>{familyLabel(family)}</option>
+                ))}
               </select>
             </Field>
             <Field label="Disease if any?" hide={!shown("disease")}>
@@ -358,8 +415,8 @@ export function StudentForm({ student }: { student?: Student }) {
           <button className="af-reset" type="reset">
             <i className="fa-light fa-rotate-right" /> Reset
           </button>
-          <button className="af-submit" type="submit" disabled={saving || classes.length === 0}>
-            <i className="fa-solid fa-check" /> Submit
+          <button className="af-submit" type="submit" disabled={saving || classes.length === 0} aria-busy={saving}>
+            <i className="fa-solid fa-check" /> {saving ? "Saving…" : "Submit"}
           </button>
         </div>
       </form>

@@ -1,12 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, type ReactNode, useEffect, useMemo, useState } from "react";
+import { FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { PageChrome } from "@/components/page-chrome";
 import { api } from "@/lib/api";
 import { MAX_STAFF_PHOTO_BYTES, readPhoto } from "@/lib/photo";
-import { religions, staffRoles } from "@/lib/school";
+import { guardianNameLabel, religions, staffRoles } from "@/lib/school";
 
 export type EmployeeRecord = {
   id?: string;
@@ -17,6 +17,7 @@ export type EmployeeRecord = {
   staffRole: string;
   monthlySalary: string;
   fatherOrHusband?: string | null;
+  fatherOrHusbandRelation?: string | null;
   nationalId?: string | null;
   education?: string | null;
   gender?: string | null;
@@ -31,9 +32,35 @@ export type EmployeeRecord = {
 };
 
 const BLOOD_GROUPS = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"];
+const PERSON_NAME_ERROR = "Only alphabet letters should be written";
+
+function isAlphabetPersonName(value: string) {
+  const name = value.trim();
+  if (!name) return false;
+  let hasLetter = false;
+  for (const ch of name) {
+    if (ch === " " || ch === "'" || ch === "-") continue;
+    const cp = ch.codePointAt(0) ?? 0;
+    if (cp >= 48 && cp <= 57) return false;
+    if (cp === 0x200d || (cp >= 0xfe00 && cp <= 0xfe0f)) return false;
+    if ((cp >= 0x2600 && cp <= 0x27bf) || (cp >= 0x1f000 && cp <= 0x1ffff)) return false;
+    if ((cp >= 65 && cp <= 90) || (cp >= 97 && cp <= 122)) {
+      hasLetter = true;
+      continue;
+    }
+    if (cp <= 0x7f) return false;
+    if (/^\p{L}$/u.test(ch)) {
+      hasLetter = true;
+      continue;
+    }
+    if (/^\p{M}$/u.test(ch)) continue;
+    return false;
+  }
+  return hasLetter;
+}
 const OPTIONAL_FIELDS = [
   { id: "photoUrl", label: "Picture" },
-  { id: "fatherOrHusband", label: "Father / husband name" },
+  { id: "fatherOrHusband", label: "Father or husband" },
   { id: "gender", label: "Gender" },
   { id: "experience", label: "Experience" },
   { id: "nationalId", label: "National ID" },
@@ -81,6 +108,8 @@ export function EmployeeForm({ employee, readOnly = false }: { employee?: Employ
   const [photoUrl, setPhotoUrl] = useState<string | null | undefined>(employee?.photoUrl);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [guardianRelation, setGuardianRelation] = useState(employee?.fatherOrHusbandRelation ?? "");
+  const savingRef = useRef(false);
 
   useEffect(() => {
     api<{ hiddenFields: string[] }>("/employees/form-settings")
@@ -105,7 +134,8 @@ export function EmployeeForm({ employee, readOnly = false }: { employee?: Employ
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (readOnly) return;
+    if (readOnly || savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     setError("");
     const form = new FormData(event.currentTarget);
@@ -116,6 +146,7 @@ export function EmployeeForm({ employee, readOnly = false }: { employee?: Employ
       staffRole: form.get("staffRole"),
       monthlySalary: form.get("monthlySalary"),
       fatherOrHusband: form.get("fatherOrHusband"),
+      fatherOrHusbandRelation: form.get("fatherOrHusbandRelation"),
       nationalId: form.get("nationalId"),
       education: form.get("education"),
       gender: form.get("gender"),
@@ -127,6 +158,40 @@ export function EmployeeForm({ employee, readOnly = false }: { employee?: Employ
       address: form.get("address"),
     };
     if (photoUrl !== undefined) body.photoUrl = photoUrl;
+    const employeeName = String(body.name ?? "").trim();
+    const fatherName = String(body.fatherOrHusband ?? "").trim();
+    const relation = String(body.fatherOrHusbandRelation ?? "").trim();
+    if (fatherName && relation !== "father" && relation !== "husband") {
+      savingRef.current = false;
+      setSaving(false);
+      setError("Choose whether this is the father or the husband");
+      return;
+    }
+    if (!isAlphabetPersonName(employeeName) || (fatherName && !isAlphabetPersonName(fatherName))) {
+      savingRef.current = false;
+      setSaving(false);
+      setError(PERSON_NAME_ERROR);
+      return;
+    }
+    const salaryRaw = String(body.monthlySalary ?? "").trim();
+    const salary = Number(salaryRaw);
+    const salaryTooMuch =
+      /[eE]/.test(salaryRaw) ||
+      (Number.isFinite(salary) && salary > 9_999_999_999.99) ||
+      salaryRaw.replace(/\..*$/, "").length > 10 ||
+      (/^\d+(?:\.\d{1,2})?$/.test(salaryRaw) && salaryRaw.split(".")[0].length > 10);
+    if (salaryTooMuch) {
+      savingRef.current = false;
+      setSaving(false);
+      setError("Employee salary is too much");
+      return;
+    }
+    if (!salaryRaw || !/^\d+(?:\.\d{1,2})?$/.test(salaryRaw) || !Number.isFinite(salary) || salary < 0) {
+      savingRef.current = false;
+      setSaving(false);
+      setError("Monthly salary must be zero or more");
+      return;
+    }
     try {
       if (employee?.id) {
         await api(`/employees/${employee.id}`, { method: "PATCH", body: JSON.stringify({ ...body, status: employee.status ?? "active" }) });
@@ -136,8 +201,9 @@ export function EmployeeForm({ employee, readOnly = false }: { employee?: Employ
       router.push("/admin/employees");
       router.refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save the employee");
+      savingRef.current = false;
       setSaving(false);
+      setError(err instanceof Error ? err.message : "Could not save the employee");
     }
   }
 
@@ -167,6 +233,7 @@ export function EmployeeForm({ employee, readOnly = false }: { employee?: Employ
           setError("");
         }}
       >
+        {error ? <p className="sl-error" role="alert">{error}</p> : null}
         <section className="af-card">
           <div className="emp-section-head">
             <h1><span>1</span> Basic Information</h1>
@@ -177,7 +244,23 @@ export function EmployeeForm({ employee, readOnly = false }: { employee?: Employ
           </div>
           <div className="af-grid">
             <Field label="Employee name" required>
-              <input name="name" defaultValue={employee?.name ?? ""} placeholder="Name of Employee" required readOnly={readOnly} />
+              <input
+                name="name"
+                defaultValue={employee?.name ?? ""}
+                placeholder="Name of Employee"
+                autoComplete="name"
+                inputMode="text"
+                aria-invalid={error === PERSON_NAME_ERROR}
+                required
+                readOnly={readOnly}
+                onChange={(event) => {
+                  if (!isAlphabetPersonName(event.target.value) && event.target.value.trim()) {
+                    setError(PERSON_NAME_ERROR);
+                  } else if (error === PERSON_NAME_ERROR) {
+                    setError("");
+                  }
+                }}
+              />
             </Field>
             <Field label="Mobile no for SMS/WhatsApp">
               <input name="phone" defaultValue={employee?.phone ?? ""} placeholder="e.g +44xxxxxxxxxx" readOnly={readOnly} />
@@ -220,7 +303,16 @@ export function EmployeeForm({ employee, readOnly = false }: { employee?: Employ
               <input name="joiningDate" type="date" lang="en-US" defaultValue={employee?.joiningDate ?? today()} required readOnly={readOnly} />
             </Field>
             <Field label="Monthly salary" required>
-              <input name="monthlySalary" type="number" min="0" step="0.01" defaultValue={employee?.monthlySalary ?? ""} placeholder="Monthly Salary" required readOnly={readOnly} />
+              <input
+                name="monthlySalary"
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                defaultValue={employee?.monthlySalary ?? ""}
+                placeholder="Monthly Salary"
+                required
+                readOnly={readOnly}
+              />
             </Field>
           </div>
         </section>
@@ -228,8 +320,25 @@ export function EmployeeForm({ employee, readOnly = false }: { employee?: Employ
         <section className="af-card">
           <h1><span>2</span> Other Information</h1>
           <div className="af-grid">
-            <Field label="Father / husband name" hide={!shown("fatherOrHusband")}>
-              <input name="fatherOrHusband" defaultValue={employee?.fatherOrHusband ?? ""} placeholder="Father / Husband Name" readOnly={readOnly} />
+            <Field label="Relation" hide={!shown("fatherOrHusband")}>
+              <select
+                name="fatherOrHusbandRelation"
+                value={guardianRelation}
+                onChange={(event) => setGuardianRelation(event.target.value)}
+                disabled={readOnly}
+              >
+                <option value="">-- Father or husband --</option>
+                <option value="father">Father</option>
+                <option value="husband">Husband</option>
+              </select>
+            </Field>
+            <Field label={guardianNameLabel(guardianRelation)} hide={!shown("fatherOrHusband")}>
+              <input
+                name="fatherOrHusband"
+                defaultValue={employee?.fatherOrHusband ?? ""}
+                placeholder={guardianRelation === "husband" ? "Husband name" : guardianRelation === "father" ? "Father name" : "Name"}
+                readOnly={readOnly}
+              />
             </Field>
             <Field label="Gender" hide={!shown("gender")}>
               <select name="gender" defaultValue={employee?.gender ?? ""} disabled={readOnly}>
@@ -278,8 +387,8 @@ export function EmployeeForm({ employee, readOnly = false }: { employee?: Employ
             <button className="af-reset" type="reset">
               <i className="fa-light fa-rotate-right" /> Reset
             </button>
-            <button className="af-submit" type="submit" disabled={saving}>
-              <i className="fa-solid fa-check" /> Submit
+            <button className="af-submit" type="submit" disabled={saving} aria-busy={saving}>
+              <i className="fa-solid fa-check" /> {saving ? "Saving…" : "Save"}
             </button>
           </div>
         )}

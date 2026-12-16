@@ -10,6 +10,7 @@ export type JobLetter = {
   staffCode: string;
   designation: string;
   fatherOrHusband: string;
+  fatherOrHusbandRelation?: string;
   nationalId: string;
   monthlySalary: string;
   joiningDate: string;
@@ -77,7 +78,7 @@ export function JobLetterDoc({ letter, showPassword }: { letter: JobLetter; show
           <Fact label="Name of Employee" value={letter.name} />
           <Fact label="Monthly Salary" value={letter.monthlySalary} />
           <Fact label="Password" value={showPassword ? letter.password : ""} />
-          <Fact label="Father / Husband Name" value={letter.fatherOrHusband} />
+          <Fact label={letter.fatherOrHusbandRelation === "husband" ? "Husband Name" : letter.fatherOrHusbandRelation === "father" ? "Father Name" : "Father or Husband Name"} value={letter.fatherOrHusband} />
         </div>
       </div>
 

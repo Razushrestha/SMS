@@ -543,7 +543,7 @@ export class PlatformService implements OnModuleInit {
       `Issued 15-minute support login for ${admin.email}.`,
     );
 
-    const webOrigin = (process.env.WEB_ORIGIN ?? "http://localhost:3000").replace(/\/$/, "");
+    const webOrigin = this.webOrigin();
     return {
       token,
       expiresAt,
@@ -639,7 +639,11 @@ export class PlatformService implements OnModuleInit {
   }
 
   private webOrigin() {
-    return (process.env.WEB_ORIGIN ?? "http://localhost:3000").replace(/\/$/, "");
+    const first = (process.env.WEB_ORIGIN ?? "http://localhost:3000")
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean)[0];
+    return (first ?? "http://localhost:3000").replace(/\/$/, "");
   }
 
   private buildInvite(input: { instituteName: string; adminName: string; email: string; password?: string | null }) {

@@ -16,8 +16,7 @@ export type TimetableMode =
   | "room"
   | "substitutions"
   | "weekdays"
-  | "periods"
-  | "rooms";
+  | "periods";
 
 type Period = { id: string; name: string; startsAt: string; endsAt: string; kind?: string; status?: string; sortOrder?: number };
 type Room = { id: string; name: string; roomType?: string; capacity?: number; building?: string; status?: string };
@@ -67,7 +66,6 @@ const crumbs: Record<TimetableMode, string> = {
   substitutions: "Substitution & Adjustments",
   weekdays: "Weekdays",
   periods: "Periods & Breaks",
-  rooms: "Classrooms",
 };
 
 function slotKey(weekday: string, periodId: string) {
@@ -111,7 +109,6 @@ export function TimetableDesk({ mode }: { mode: TimetableMode }) {
   const [blocked, setBlocked] = useState<Array<{ weekday: string; periodId: string }>>([]);
   const [dragKey, setDragKey] = useState("");
   const [editingPeriod, setEditingPeriod] = useState<Period | null>(null);
-  const [editingRoom, setEditingRoom] = useState<Room | null>(null);
 
   async function boot() {
     const [periodRows, roomRows, classRows, staff, settings] = await Promise.all([
@@ -364,19 +361,6 @@ export function TimetableDesk({ mode }: { mode: TimetableMode }) {
       setNote("Period saved.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save period");
-    }
-  }
-
-  async function saveRoom(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const data = Object.fromEntries(new FormData(event.currentTarget).entries());
-    try {
-      await api("/timetable/rooms", { method: "POST", body: JSON.stringify(data) });
-      event.currentTarget.reset();
-      setRooms(await api<Room[]>("/timetable/rooms"));
-      setNote("Classroom saved.");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save classroom");
     }
   }
 
@@ -641,51 +625,6 @@ export function TimetableDesk({ mode }: { mode: TimetableMode }) {
                     <button type="button" onClick={() => api(`/timetable/periods/${period.id}`, { method: "PATCH", body: JSON.stringify({ sortOrder: Math.max(1, (period.sortOrder ?? 1) - 1) }) }).then(() => boot())}>Up</button>
                     <button type="button" onClick={() => api(`/timetable/periods/${period.id}`, { method: "PATCH", body: JSON.stringify({ sortOrder: (period.sortOrder ?? 1) + 1 }) }).then(() => boot())}>Down</button>
                     <button type="button" onClick={() => { if (confirm("Delete this period?")) void api(`/timetable/periods/${period.id}`, { method: "DELETE" }).then(() => boot()); }}>Delete</button>
-                  </>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
-      ) : null}
-
-      {mode === "rooms" ? (
-        <div className="tt-card">
-          <h3>Classrooms</h3>
-          <form className="tt-form" onSubmit={saveRoom}>
-            <label>Name<input name="name" required placeholder="Room 1" /></label>
-            <label>Type
-              <select name="roomType" defaultValue="classroom">
-                {ROOM_TYPES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
-              </select>
-            </label>
-            <label>Capacity<input name="capacity" type="number" min="0" defaultValue="0" /></label>
-            <label>Building / block<input name="building" placeholder="Block A" /></label>
-            <button className="esk-btn-primary" type="submit">Add classroom</button>
-          </form>
-          <div className="esk-tt-list">
-            {rooms.map((room) => (
-              <div key={room.id} className="esk-tt-row">
-                {editingRoom?.id === room.id ? (
-                  <form className="tt-form" onSubmit={(event) => {
-                    event.preventDefault();
-                    const data = Object.fromEntries(new FormData(event.currentTarget).entries());
-                    void api(`/timetable/rooms/${room.id}`, { method: "PATCH", body: JSON.stringify(data) }).then(() => { setEditingRoom(null); return boot(); });
-                  }}>
-                    <input name="name" defaultValue={room.name} required />
-                    <select name="roomType" defaultValue={room.roomType ?? "classroom"}>{ROOM_TYPES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select>
-                    <input name="capacity" type="number" min="0" defaultValue={room.capacity ?? 0} />
-                    <input name="building" defaultValue={room.building ?? ""} />
-                    <select name="status" defaultValue={room.status ?? "active"}><option value="active">Active</option><option value="inactive">Inactive</option></select>
-                    <button className="esk-btn-primary" type="submit">Update</button>
-                    <button type="button" onClick={() => setEditingRoom(null)}>Cancel</button>
-                  </form>
-                ) : (
-                  <>
-                    <strong>{room.name}</strong>
-                    <span>{ROOM_TYPES.find((item) => item.value === room.roomType)?.label} · cap {room.capacity} · {room.building || "—"} · {room.status}</span>
-                    <button type="button" onClick={() => setEditingRoom(room)}>Edit</button>
-                    <button type="button" onClick={() => { if (confirm("Delete this classroom?")) void api(`/timetable/rooms/${room.id}`, { method: "DELETE" }).then(() => boot()); }}>Delete</button>
                   </>
                 )}
               </div>

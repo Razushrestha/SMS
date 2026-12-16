@@ -59,7 +59,7 @@ export default function PlanPage() {
   }
 
   return (
-    <PageChrome icon="fa-light fa-crown" crumbs={[{ label: "General Settings", href: "/admin/settings/institute" }, { label: "Plan" }]}>
+    <PageChrome icon="fa-light fa-crown" crumbs={[{ label: "Administration", href: "/admin/administration/setup" }, { label: "Admin Setup", href: "/admin/administration/setup" }, { label: "Plan" }]}>
       <p className="mb-3 text-sm text-[var(--esk-muted)]">
         Subscription status and quotas are managed by NEPATRONIX Platform. Your school can adjust GPS location history retention. For billing
         or quota changes, email {supportEmail()}.

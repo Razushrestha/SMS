@@ -21,6 +21,20 @@ export class AllExceptionsFilter implements ExceptionFilter {
 
     this.log.error(exception instanceof Error ? exception.stack ?? exception.message : exception);
 
+    const request = host.switchToHttp().getRequest<{ url?: string }>();
+    let overflow: unknown = exception;
+    for (let i = 0; i < 5 && overflow; i += 1) {
+      if (typeof overflow !== "object" || !overflow) break;
+      const rec = overflow as { code?: string; message?: string; cause?: unknown };
+      if (rec.code === "22003" || /numeric field overflow/i.test(rec.message ?? "")) {
+        const path = request.url ?? "";
+        const message = /employee/i.test(path) ? "Employee salary is too much" : "This amount is too much";
+        response.status(400).json({ statusCode: 400, message });
+        return;
+      }
+      overflow = rec.cause;
+    }
+
     if (schemaUnavailable(exception)) {
       response.status(503).json({
         statusCode: 503,

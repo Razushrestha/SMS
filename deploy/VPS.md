@@ -1,13 +1,15 @@
-# Namecheap VPS — meroauction.com
+# Namecheap VPS — NEPATRONIX SMS
 
-Host **Postgres + Nest API + Next.js** on one Ubuntu VPS. Public names:
+Host **Postgres + Nest API + Next.js** on one Ubuntu VPS. Canonical public URLs (keep these):
 
-| Host | Role |
-|------|------|
-| `sms.meroauction.com` | School + platform web |
-| `api.meroauction.com` | Nest API (`/api/...`) |
+| URL | Role |
+|-----|------|
+| `http://104.207.86.79:3030` | School + platform web (`/admin`, `/login`) |
+| `http://104.207.86.79:3031` | Nest API (`/api/...`) |
 
-Do **not** point the auction site root `@` at this stack unless you want SMS on `meroauction.com` itself.
+This is a separate stack from Meroauction (`/var/www/meroauction`) and from `nepatronix.org`. Do not move SMS onto those.
+
+Optional nginx names `sms.meroauction.com` / `api.meroauction.com` may still proxy the same ports. They are not the product home.
 
 ## DNS (Namecheap)
 
@@ -93,19 +95,19 @@ docker compose -f docker-compose.vps.yml --env-file .env up --build -d
 docker compose -f docker-compose.vps.yml exec api sh -c "cd /app && npm run db:migrate"
 ```
 
-nginx still fronts `127.0.0.1:3030` (web) and `127.0.0.1:3031` (API). Direct access: `http://VPS_IP:3030` and `http://VPS_IP:3031`.
+nginx is optional. Canonical access is `http://104.207.86.79:3030` and `http://104.207.86.79:3031`.
 
 ## Checks
 
 ```bash
-curl -sS https://api.meroauction.com/api/health
-curl -sS https://api.meroauction.com/api/ready
+curl -sS http://104.207.86.79:3031/api/health
+curl -sS http://104.207.86.79:3031/api/ready
 ```
 
-Open `https://sms.meroauction.com/login`. Platform: `/platform`.
+Open `http://104.207.86.79:3030/login`. Admin: `/admin`. Platform: `/platform`.
 
-RFID ingest: `https://api.meroauction.com/api/rfid/ingest`  
-GPS ingest: `https://api.meroauction.com/api/gps/points`
+RFID ingest: `http://104.207.86.79:3031/api/rfid/ingest`  
+GPS ingest: `http://104.207.86.79:3031/api/gps/points`
 
 ## Backup
 

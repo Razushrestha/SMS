@@ -3,24 +3,19 @@ import {
   accountHeads,
   behaviourRatings,
   classes,
-  employees,
   observations,
-  periods,
   productCategories,
   productTaxes,
   products,
-  rooms,
   statementEntries,
   storeOrderLines,
   storeOrders,
   students,
-  subjects,
-  timetableSlots,
   type Database,
 } from "@nepatronix/db";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { DB } from "../db/db.module";
-import { affectiveTraits, domainOf, psychomotorTraits, weekdays } from "./traits";
+import { affectiveTraits, domainOf, psychomotorTraits } from "./traits";
 
 function required(value: unknown, label: string) {
   if (typeof value !== "string" || value.trim().length === 0) throw new BadRequestException(`${label} is required`);
@@ -34,75 +29,6 @@ function money(value: number) {
 @Injectable()
 export class CampusService {
   constructor(@Inject(DB) private readonly db: Database) {}
-
-  periods(tenantId: string) {
-    return this.db.select().from(periods).where(eq(periods.tenantId, tenantId)).orderBy(asc(periods.sortOrder), asc(periods.startsAt));
-  }
-
-  async addPeriod(tenantId: string, body: Record<string, unknown>) {
-    const [row] = await this.db.insert(periods).values({
-      tenantId,
-      name: required(body.name, "Period"),
-      startsAt: required(body.startsAt, "Start"),
-      endsAt: required(body.endsAt, "End"),
-      sortOrder: Number(body.sortOrder) || 1,
-    }).returning();
-    return row;
-  }
-
-  rooms(tenantId: string) {
-    return this.db.select().from(rooms).where(eq(rooms.tenantId, tenantId)).orderBy(rooms.name);
-  }
-
-  async addRoom(tenantId: string, body: Record<string, unknown>) {
-    const [row] = await this.db.insert(rooms).values({ tenantId, name: required(body.name, "Room") }).returning();
-    return row;
-  }
-
-  async slots(tenantId: string) {
-    return this.slotRows(tenantId);
-  }
-
-  async addSlot(tenantId: string, body: Record<string, unknown>) {
-    const weekday = required(body.weekday, "Weekday");
-    if (!weekdays.includes(weekday as (typeof weekdays)[number])) throw new BadRequestException("Choose a weekday");
-    const periodId = required(body.periodId, "Period");
-    const roomId = required(body.roomId, "Room");
-    const classId = required(body.classId, "Class");
-    const subjectId = required(body.subjectId, "Subject");
-    const teacherId = required(body.teacherId, "Teacher");
-    await this.requirePeriod(tenantId, periodId);
-    await this.requireRoom(tenantId, roomId);
-    const subject = await this.requireSubject(tenantId, subjectId);
-    if (subject.classId !== classId) throw new BadRequestException("That subject is not on this class");
-    await this.requireTeacher(tenantId, teacherId);
-    const samePeriod = and(eq(timetableSlots.tenantId, tenantId), eq(timetableSlots.weekday, weekday), eq(timetableSlots.periodId, periodId));
-    const [roomClash] = await this.db.select({ id: timetableSlots.id }).from(timetableSlots).where(and(samePeriod, eq(timetableSlots.roomId, roomId))).limit(1);
-    if (roomClash) throw new ConflictException("This room is already booked for that period.");
-    const [classClash] = await this.db.select({ id: timetableSlots.id }).from(timetableSlots).where(and(samePeriod, eq(timetableSlots.classId, classId))).limit(1);
-    if (classClash) throw new ConflictException("This class is already booked for that period.");
-    const [teacherClash] = await this.db.select({ id: timetableSlots.id }).from(timetableSlots).where(and(samePeriod, eq(timetableSlots.teacherId, teacherId))).limit(1);
-    if (teacherClash) throw new ConflictException("This teacher is already booked for that period.");
-    const [row] = await this.db.insert(timetableSlots).values({ tenantId, weekday, periodId, roomId, classId, subjectId, teacherId }).returning();
-    return row;
-  }
-
-  async deleteSlot(tenantId: string, id: string) {
-    await this.db.delete(timetableSlots).where(and(eq(timetableSlots.id, id), eq(timetableSlots.tenantId, tenantId)));
-    return { ok: true };
-  }
-
-  async classTimetable(tenantId: string, classId: string) {
-    const classroom = await this.requireClass(tenantId, classId);
-    const rows = (await this.slotRows(tenantId)).filter((row) => row.classId === classId);
-    return { name: classroom.name, slots: rows };
-  }
-
-  async teacherTimetable(tenantId: string, teacherId: string) {
-    const teacher = await this.requireTeacher(tenantId, teacherId);
-    const rows = (await this.slotRows(tenantId)).filter((row) => row.teacherId === teacherId);
-    return { name: teacher.name, slots: rows };
-  }
 
   behaviourCatalog() {
     return { affective: affectiveTraits, psychomotor: psychomotorTraits, scale: "1 to 5" };
@@ -298,32 +224,6 @@ export class CampusService {
     });
   }
 
-  private async slotRows(tenantId: string) {
-    return this.db.select({
-      id: timetableSlots.id,
-      weekday: timetableSlots.weekday,
-      periodId: timetableSlots.periodId,
-      roomId: timetableSlots.roomId,
-      classId: timetableSlots.classId,
-      subjectId: timetableSlots.subjectId,
-      teacherId: timetableSlots.teacherId,
-      periodName: periods.name,
-      startsAt: periods.startsAt,
-      endsAt: periods.endsAt,
-      roomName: rooms.name,
-      className: classes.name,
-      subjectName: subjects.name,
-      teacherName: employees.name,
-    }).from(timetableSlots)
-      .innerJoin(periods, eq(periods.id, timetableSlots.periodId))
-      .innerJoin(rooms, eq(rooms.id, timetableSlots.roomId))
-      .innerJoin(classes, eq(classes.id, timetableSlots.classId))
-      .innerJoin(subjects, eq(subjects.id, timetableSlots.subjectId))
-      .innerJoin(employees, eq(employees.id, timetableSlots.teacherId))
-      .where(eq(timetableSlots.tenantId, tenantId))
-      .orderBy(periods.sortOrder);
-  }
-
   private async ensureHead(tx: Pick<Database, "select" | "insert">, tenantId: string) {
     const [existing] = await tx.select().from(accountHeads).where(and(eq(accountHeads.tenantId, tenantId), eq(accountHeads.name, "Store Income"), eq(accountHeads.type, "income"))).limit(1);
     if (existing) return existing;
@@ -338,31 +238,9 @@ export class CampusService {
     return created;
   }
 
-  private async requirePeriod(tenantId: string, id: string) {
-    const [row] = await this.db.select({ id: periods.id }).from(periods).where(and(eq(periods.id, id), eq(periods.tenantId, tenantId))).limit(1);
-    if (!row) throw new NotFoundException("Period not found");
-  }
-
-  private async requireRoom(tenantId: string, id: string) {
-    const [row] = await this.db.select({ id: rooms.id }).from(rooms).where(and(eq(rooms.id, id), eq(rooms.tenantId, tenantId))).limit(1);
-    if (!row) throw new NotFoundException("Room not found");
-  }
-
   private async requireClass(tenantId: string, id: string) {
     const [row] = await this.db.select({ id: classes.id, name: classes.name }).from(classes).where(and(eq(classes.id, id), eq(classes.tenantId, tenantId))).limit(1);
     if (!row) throw new NotFoundException("Class not found.");
-    return row;
-  }
-
-  private async requireSubject(tenantId: string, id: string) {
-    const [row] = await this.db.select().from(subjects).where(and(eq(subjects.id, id), eq(subjects.tenantId, tenantId))).limit(1);
-    if (!row) throw new NotFoundException("Subject not found");
-    return row;
-  }
-
-  private async requireTeacher(tenantId: string, id: string) {
-    const [row] = await this.db.select({ id: employees.id, name: employees.name }).from(employees).where(and(eq(employees.id, id), eq(employees.tenantId, tenantId))).limit(1);
-    if (!row) throw new NotFoundException("Teacher not found");
     return row;
   }
 

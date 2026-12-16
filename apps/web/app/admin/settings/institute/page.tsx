@@ -108,7 +108,7 @@ export default function InstitutePage() {
     return (
       <PageChrome
         icon="fa-light fa-building-columns"
-        crumbs={[{ label: "General Settings", href: "/admin/settings/institute" }, { label: "Institute Profile" }]}
+        crumbs={[{ label: "Administration", href: "/admin/administration/setup" }, { label: "Admin Setup", href: "/admin/administration/setup" }, { label: "Institute Profile" }]}
       >
         <p className="text-sm text-[var(--esk-muted)]">{error || "Loading profile…"}</p>
       </PageChrome>
@@ -120,7 +120,7 @@ export default function InstitutePage() {
   return (
     <PageChrome
       icon="fa-light fa-building-columns"
-      crumbs={[{ label: "General Settings", href: "/admin/settings/institute" }, { label: "Institute Profile" }]}
+      crumbs={[{ label: "Administration", href: "/admin/administration/setup" }, { label: "Admin Setup", href: "/admin/administration/setup" }, { label: "Institute Profile" }]}
       actions={
         <Link className="esk-btn-ghost" href="/admin/settings/account">
           Account

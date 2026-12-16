@@ -3,7 +3,7 @@ import { phases } from "@/lib/phases";
 
 export default function PhasesPage() {
   return (
-    <PageChrome icon="fa-light fa-list-check" crumbs={[{ label: "General Settings", href: "/admin/settings/institute" }, { label: "Build Phases" }]}>
+    <PageChrome icon="fa-light fa-list-check" crumbs={[{ label: "Administration", href: "/admin/administration/setup" }, { label: "Admin Setup", href: "/admin/administration/setup" }, { label: "Build Phases" }]}>
       <p className="mb-3 max-w-2xl text-sm text-[var(--esk-muted)]">
         The order follows the product spec. A teacher exists before a class, and a class exists before a student.
       </p>

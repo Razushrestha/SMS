@@ -27,6 +27,13 @@ for (const dir of [process.cwd(), resolve(process.cwd(), ".."), resolve(process.
   loadEnvFile(resolve(dir, ".env"));
 }
 
+if (
+  process.env.NODE_ENV === "production" &&
+  /localhost|127\.0\.0\.1/i.test(process.env.NEXT_PUBLIC_API_URL ?? "")
+) {
+  process.env.NEXT_PUBLIC_API_URL = "same";
+}
+
 function apiProxy() {
   const explicit = process.env.API_PROXY_URL?.trim();
   if (explicit && explicit !== "same") return explicit.replace(/\/$/, "");

@@ -29,8 +29,9 @@ export class LearningController {
     @Query("date") date?: string,
     @Query("classId") classId?: string,
     @Query("teacherId") teacherId?: string,
+    @Query("sectionId") sectionId?: string,
   ) {
-    return this.learning.listHomework(user.tenantId, date, classId, teacherId);
+    return this.learning.listHomework(user.tenantId, date, classId, teacherId, sectionId);
   }
 
   @Post("homework")
@@ -51,6 +52,112 @@ export class LearningController {
   @Delete("homework/:id")
   deleteHomework(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     return this.learning.deleteHomework(user.tenantId, id);
+  }
+
+  @Get("materials")
+  materials(
+    @CurrentUser() user: AuthUser,
+    @Query("kind") kind?: string,
+    @Query("classId") classId?: string,
+    @Query("sectionId") sectionId?: string,
+  ) {
+    return this.learning.listMaterials(user.tenantId, kind, classId, sectionId);
+  }
+
+  @Post("materials")
+  addMaterial(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.learning.saveMaterial(user.tenantId, body);
+  }
+
+  @Patch("materials/:id")
+  updateMaterial(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: Record<string, unknown>) {
+    return this.learning.saveMaterial(user.tenantId, body, id);
+  }
+
+  @Get("materials/:id/file")
+  materialFile(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.learning.materialFile(user.tenantId, id);
+  }
+
+  @Delete("materials/:id")
+  deleteMaterial(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.learning.deleteMaterial(user.tenantId, id);
+  }
+
+  @Get("lessons")
+  lessons(
+    @CurrentUser() user: AuthUser,
+    @Query("classId") classId?: string,
+    @Query("subjectId") subjectId?: string,
+  ) {
+    return this.learning.listLessons(user.tenantId, classId, subjectId);
+  }
+
+  @Post("lessons")
+  addLessons(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.learning.saveLessons(user.tenantId, body);
+  }
+
+  @Patch("lessons/:id")
+  updateLesson(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: Record<string, unknown>) {
+    return this.learning.saveLessons(user.tenantId, body, id);
+  }
+
+  @Delete("lessons/:id")
+  deleteLesson(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.learning.deleteLesson(user.tenantId, id);
+  }
+
+  @Get("topics")
+  topics(
+    @CurrentUser() user: AuthUser,
+    @Query("classId") classId?: string,
+    @Query("sectionId") sectionId?: string,
+    @Query("subjectId") subjectId?: string,
+    @Query("lessonId") lessonId?: string,
+  ) {
+    return this.learning.listTopics(user.tenantId, classId, sectionId, subjectId, lessonId);
+  }
+
+  @Post("topics")
+  addTopics(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.learning.saveTopics(user.tenantId, body);
+  }
+
+  @Patch("topics/:id")
+  updateTopic(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: Record<string, unknown>) {
+    return this.learning.saveTopics(user.tenantId, body, id);
+  }
+
+  @Delete("topics/:id")
+  deleteTopic(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.learning.deleteTopic(user.tenantId, id);
+  }
+
+  @Get("lesson-plans")
+  lessonPlans(
+    @CurrentUser() user: AuthUser,
+    @Query("teacherId") teacherId?: string,
+    @Query("classId") classId?: string,
+    @Query("sectionId") sectionId?: string,
+    @Query("subjectId") subjectId?: string,
+  ) {
+    return this.learning.listLessonPlans(user.tenantId, teacherId ?? "", classId?.trim(), sectionId?.trim(), subjectId?.trim());
+  }
+
+  @Post("lesson-plans")
+  addLessonPlan(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.learning.saveLessonPlan(user.tenantId, body);
+  }
+
+  @Patch("lesson-plans/:id")
+  updateLessonPlan(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: Record<string, unknown>) {
+    return this.learning.saveLessonPlan(user.tenantId, body, id);
+  }
+
+  @Delete("lesson-plans/:id")
+  deleteLessonPlan(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.learning.deleteLessonPlan(user.tenantId, id);
   }
 
   @Get("exams")

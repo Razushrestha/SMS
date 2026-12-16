@@ -1,9 +1,27 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
   title: "NEPATRONIX SMS",
   description: "School management for institutes, attendance, and transport",
+  appleWebApp: {
+    capable: true,
+    title: "NEPATRONIX SMS",
+    statusBarStyle: "default",
+  },
+  formatDetection: {
+    telephone: false,
+    email: false,
+    address: false,
+  },
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  maximumScale: 5,
+  viewportFit: "cover",
+  themeColor: "#241665",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

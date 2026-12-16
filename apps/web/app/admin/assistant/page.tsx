@@ -1,22 +1,12 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { control } from "@/components/auth-card";
 import { PageChrome } from "@/components/page-chrome";
 import { api } from "@/lib/api";
+import { listenForWake } from "@/lib/voice-wake";
 
 type Chart = { label: string; income: string; expense: string };
-
-type Heard = { results: ArrayLike<ArrayLike<{ transcript: string }>> };
-
-type Listener = {
-  lang: string;
-  start: () => void;
-  onstart: (() => void) | null;
-  onend: (() => void) | null;
-  onerror: (() => void) | null;
-  onresult: ((event: Heard) => void) | null;
-};
 
 type Status = {
   name: string;
@@ -36,9 +26,13 @@ export default function AssistantPage() {
   const [prompt, setPrompt] = useState("");
   const [error, setError] = useState("");
   const [listening, setListening] = useState(false);
+  const wakeAbort = useRef<AbortController | null>(null);
 
   useEffect(() => {
     api<Status>("/assistant").then(setStatus).catch((err: Error) => setError(err.message));
+    return () => {
+      wakeAbort.current?.abort();
+    };
   }, []);
 
   async function ask(text: string) {
@@ -61,26 +55,36 @@ export default function AssistantPage() {
     void ask(String(new FormData(form).get("prompt") ?? ""));
   }
 
-  function wake() {
-    const browser = window as Window & { SpeechRecognition?: new () => Listener; webkitSpeechRecognition?: new () => Listener };
-    const speech = browser.SpeechRecognition ?? browser.webkitSpeechRecognition;
-    if (!speech) {
-      setError("Voice wake is not available in this browser.");
+  function stopWake() {
+    wakeAbort.current?.abort();
+    wakeAbort.current = null;
+    setListening(false);
+  }
+
+  async function wake() {
+    if (listening) {
+      stopWake();
       return;
     }
-    const recognition = new speech();
-    recognition.lang = "en-US";
-    recognition.onstart = () => setListening(true);
-    recognition.onend = () => setListening(false);
-    recognition.onerror = () => {
+    setError("");
+    const abort = new AbortController();
+    wakeAbort.current = abort;
+    try {
+      const heard = await listenForWake(() => setListening(true), abort.signal);
       setListening(false);
-      setError("Voice wake is not available in this browser.");
-    };
-    recognition.onresult = (event) => {
-      const heard = event.results[0]?.[0]?.transcript ?? "";
-      if (heard) void ask(heard);
-    };
-    recognition.start();
+      wakeAbort.current = null;
+      if (heard) await ask(heard);
+    } catch (err) {
+      setListening(false);
+      wakeAbort.current = null;
+      if (abort.signal.aborted) return;
+      const message = err instanceof Error ? err.message : "Could not start Voice Wake.";
+      if (/not supported|speechrecognition/i.test(message)) {
+        setError("Allow the microphone, then say “Adam”.");
+        return;
+      }
+      setError(message);
+    }
   }
 
   const blocked = status?.limitReached ?? false;
@@ -102,8 +106,8 @@ export default function AssistantPage() {
           </button>
         ))}
         {status?.voiceWake ? (
-          <button className="esk-btn-primary disabled:opacity-50" disabled={blocked || listening} onClick={wake} type="button">
-            {listening ? "Listening" : "Voice wake"}
+          <button className="esk-btn-primary disabled:opacity-50" disabled={blocked} onClick={() => void wake()} type="button" aria-pressed={listening}>
+            {listening ? "Listening… click to stop" : "Voice wake"}
           </button>
         ) : null}
       </div>

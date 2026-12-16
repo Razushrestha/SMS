@@ -24,6 +24,7 @@ export type EmployeePortalData = {
   roleLabel: string;
   monthlySalary: string;
   fatherOrHusband: string;
+  fatherOrHusbandRelation?: string;
   phone: string;
   email: string;
   address: string;
@@ -172,7 +173,7 @@ export function EmployeePortal({ data, symbol }: { data: EmployeePortalData; sym
           <Fact label="Monthly Salary" value={money(symbol, data.monthlySalary)} />
         </div>
         <div className="ep-facts">
-          <Fact label="Father / Husband Name" value={data.fatherOrHusband} />
+          <Fact label={data.fatherOrHusbandRelation === "husband" ? "Husband Name" : data.fatherOrHusbandRelation === "father" ? "Father Name" : "Father or Husband Name"} value={data.fatherOrHusband} />
           <Fact label="Mobile No" value={data.phone} />
           <Fact label="Email Address" value={data.email} />
           <Fact label="Home Address" value={data.address} />

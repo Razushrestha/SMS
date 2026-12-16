@@ -28,7 +28,7 @@ export function PageChrome({
             ))}
           </div>
         </div>
-        {actions}
+        {actions ? <div className="esk-crumb-actions">{actions}</div> : null}
       </div>
       {children}
     </section>

@@ -2,7 +2,7 @@
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { PageChrome } from "@/components/page-chrome";
-import { api, type Institute } from "@/lib/api";
+import { api } from "@/lib/api";
 
 type Point = { date: string; amount: string };
 type Row = {
@@ -51,29 +51,22 @@ function formatDay(value: string, style: "short" | "long" = "short") {
   return `${MONTHS[month - 1]} ${day}, ${year}`;
 }
 
-function Ring({ percent, color }: { percent: number; color: string }) {
-  const clamped = Math.max(0, Math.min(100, Number.isFinite(percent) ? percent : 0));
-  const r = 34;
-  const c = 2 * Math.PI * r;
-  return (
-    <svg viewBox="0 0 88 88" className="stmt-ring-svg" aria-hidden>
-      <circle cx="44" cy="44" r={r} fill="none" stroke="#eceaf6" strokeWidth="8" />
-      <circle
-        cx="44"
-        cy="44"
-        r={r}
-        fill="none"
-        stroke={color}
-        strokeWidth="8"
-        strokeLinecap="round"
-        strokeDasharray={`${(clamped / 100) * c} ${c}`}
-        transform="rotate(-90 44 44)"
-      />
-      <text x="44" y="48" textAnchor="middle" className="stmt-ring-text">
-        {Math.round(clamped)}%
-      </text>
-    </svg>
-  );
+function parseAmount(value: string | number | null | undefined) {
+  const n = Number(String(value ?? "").replace(/,/g, "").trim());
+  return Number.isFinite(n) ? n : 0;
+}
+
+function formatMoney(value: string | number | null | undefined) {
+  const n = parseAmount(value);
+  const abs = Math.round(Math.abs(n) * 100) / 100;
+  const [whole, fraction] = abs.toFixed(2).split(".");
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const amount = fraction === "00" ? grouped : `${grouped}.${fraction}`;
+  return `${n < 0 ? "-" : ""}Rs ${amount}`;
+}
+
+function Amount({ value, tone }: { value: string | number | null | undefined; tone?: "in" | "out" }) {
+  return <span className={tone ? `stmt-amt stmt-${tone}` : "stmt-amt"}>{formatMoney(value)}</span>;
 }
 
 function Spark({ points, color }: { points: Point[]; color: string }) {
@@ -99,15 +92,12 @@ export default function StatementPage() {
   const [from, setFrom] = useState(monthStart);
   const [to, setTo] = useState(today);
   const [statement, setStatement] = useState<Statement | null>(null);
-  const [institute, setInstitute] = useState<Institute | null>(null);
   const [showReferences, setShowReferences] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-
-  const symbol = institute?.currencySymbol || "$";
 
   async function load(nextFrom = from, nextTo = to) {
     const data = await api<Statement>(`/statement?from=${nextFrom}&to=${nextTo}`);
@@ -118,10 +108,7 @@ export default function StatementPage() {
   }
 
   useEffect(() => {
-    Promise.all([
-      load(),
-      api<{ institute: Institute }>("/institute").then((profile) => setInstitute(profile.institute)),
-    ]).catch((err: Error) => setError(err.message));
+    load().catch((err: Error) => setError(err.message));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -141,12 +128,6 @@ export default function StatementPage() {
   const pageRows = rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   const startIndex = rows.length === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
   const endIndex = Math.min(page * PAGE_SIZE, rows.length);
-
-  function money(value: string | number) {
-    const n = Number(value);
-    const abs = `${symbol}${Math.abs(n).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
-    return n < 0 ? `-${abs}` : abs;
-  }
 
   async function applyRange(event: FormEvent) {
     event.preventDefault();
@@ -238,24 +219,21 @@ export default function StatementPage() {
         <div className="stmt-overview-grid">
           <div className="stmt-rings">
             <figure>
-              <Ring percent={statement?.incomePercent ?? 0} color="#22c55e" />
               <figcaption>
                 INCOME
-                <strong className="up">{money(statement?.income ?? 0)}</strong>
+                <strong><Amount value={statement?.income ?? 0} tone="in" /></strong>
               </figcaption>
             </figure>
             <figure>
-              <Ring percent={statement?.expensePercent ?? 0} color="#fb7185" />
               <figcaption>
                 EXPENSE
-                <strong className="down">{money(statement?.expense ?? 0)}</strong>
+                <strong><Amount value={statement?.expense ?? 0} tone="out" /></strong>
               </figcaption>
             </figure>
             <figure>
-              <Ring percent={Math.max(0, statement?.marginPercent ?? 0)} color="#a78bfa" />
               <figcaption>
                 NET MARGIN
-                <strong>{money(statement?.net ?? 0)}</strong>
+                <strong><Amount value={statement?.net ?? 0} /></strong>
               </figcaption>
             </figure>
           </div>
@@ -362,9 +340,9 @@ export default function StatementPage() {
                     <td>{formatDay(row.entryDate, "long")}</td>
                     <td>{row.description}</td>
                     {showReferences ? <td>{row.reference}</td> : null}
-                    <td className="down">{Number(row.expense) ? money(row.expense) : ""}</td>
-                    <td className="up">{Number(row.income) ? money(row.income) : ""}</td>
-                    <td>{money(row.netBalance)}</td>
+                    <td>{Number(row.expense) ? <Amount value={row.expense} tone="out" /> : ""}</td>
+                    <td>{Number(row.income) ? <Amount value={row.income} tone="in" /> : ""}</td>
+                    <td><Amount value={row.netBalance} /></td>
                   </tr>
                 ))
               )}
@@ -374,9 +352,9 @@ export default function StatementPage() {
                 <td colSpan={showReferences ? 3 : 2} className="stmt-totals-label">
                   Totals
                 </td>
-                <td className="down">{money(statement?.expense ?? 0)}</td>
-                <td className="up">{money(statement?.income ?? 0)}</td>
-                <td>{money(statement?.net ?? 0)}</td>
+                <td><Amount value={statement?.expense ?? 0} tone="out" /></td>
+                <td><Amount value={statement?.income ?? 0} tone="in" /></td>
+                <td><Amount value={statement?.net ?? 0} /></td>
               </tr>
             </tfoot>
           </table>

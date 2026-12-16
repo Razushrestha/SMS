@@ -30,6 +30,7 @@ type Slip = {
 };
 
 type Mode = "student" | "class" | "family";
+type StudentHit = { id: string; name: string; registrationNo: string; className: string };
 
 const lineLabels: Array<[keyof Slip["lines"], string]> = [
   ["monthlyFee", "Monthly tuition"],
@@ -67,6 +68,9 @@ export default function InvoicesPage() {
   const [showBankForm, setShowBankForm] = useState(false);
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
+  const [studentQuery, setStudentQuery] = useState("");
+  const [studentHits, setStudentHits] = useState<StudentHit[]>([]);
+  const [pickedStudent, setPickedStudent] = useState<StudentHit | null>(null);
 
   async function load() {
     const [bankRows, classRows, familyRows] = await Promise.all([
@@ -83,6 +87,26 @@ export default function InvoicesPage() {
   useEffect(() => {
     load().catch((err: Error) => setError(err.message));
   }, []);
+
+  useEffect(() => {
+    if (mode !== "student" || pickedStudent) return;
+    const text = studentQuery.trim();
+    if (!text) {
+      setStudentHits([]);
+      return;
+    }
+    const handle = window.setTimeout(() => {
+      api<StudentHit[]>(`/students/lookup?q=${encodeURIComponent(text)}`)
+        .then((rows) => {
+          const needle = text.toLowerCase();
+          setStudentHits(
+            rows.filter((row) => row.name.toLowerCase().startsWith(needle) || row.registrationNo.toLowerCase().startsWith(needle)),
+          );
+        })
+        .catch(() => setStudentHits([]));
+    }, 150);
+    return () => window.clearTimeout(handle);
+  }, [studentQuery, pickedStudent, mode]);
 
   async function saveBank(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -215,7 +239,7 @@ export default function InvoicesPage() {
                     key={tab.id}
                     type="button"
                     className={`esk-fee-tab ${mode === tab.id ? "active" : ""}`}
-                    onClick={() => { setMode(tab.id); setError(""); setNote(""); }}
+                    onClick={() => { setMode(tab.id); setError(""); setNote(""); setStudentHits([]); }}
                   >
                     <i className={tab.icon} /> {tab.label}
                   </button>
@@ -225,7 +249,37 @@ export default function InvoicesPage() {
               {mode === "student" ? (
                 <form className="esk-fee-panel" onSubmit={generate}>
                   <label className="esk-fee-label"><i className="fa-light fa-magnifying-glass" /> Search Student *</label>
-                  <input className="esk-fee-input" name="registration" placeholder="Type student name or registration number" defaultValue="1" required />
+                  <div className="esk-fee-search">
+                    <input
+                      className="esk-fee-input"
+                      name="registration"
+                      autoComplete="off"
+                      placeholder="Type student name or registration number"
+                      value={pickedStudent ? pickedStudent.name : studentQuery}
+                      onChange={(event) => {
+                        setPickedStudent(null);
+                        setStudentQuery(event.target.value);
+                      }}
+                      required
+                    />
+                    {studentHits.length && !pickedStudent ? (
+                      <div className="rc-hits" role="listbox">
+                        {studentHits.map((hit) => (
+                          <button
+                            key={hit.id}
+                            type="button"
+                            onClick={() => {
+                              setPickedStudent(hit);
+                              setStudentQuery(hit.name);
+                              setStudentHits([]);
+                            }}
+                          >
+                            {hit.name} · {hit.registrationNo} · {hit.className}
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
                   <div className="esk-att-grid" style={{ marginTop: 14 }}>
                     <Field label="Fee Month *"><input className={control} name="month" type="month" defaultValue={thisMonth()} required /></Field>
                     <Field label="Due Date *"><input className={control} name="dueDate" type="date" defaultValue={defaultDue()} required /></Field>
@@ -336,9 +390,12 @@ export default function InvoicesPage() {
       </div>
 
       {slips.length ? (
-        <div className="mt-4 flex justify-end print:hidden">
+        <div className="mt-4 flex flex-wrap justify-end gap-2 print:hidden">
+          <button className="esk-btn-ghost" type="button" onClick={() => window.print()}>
+            <i className="fa-light fa-floppy-disk" /> Save
+          </button>
           <button className="esk-btn-primary" type="button" onClick={() => window.print()}>
-            <i className="fa-light fa-print" /> Print all copies
+            <i className="fa-light fa-print" /> Print
           </button>
         </div>
       ) : null}

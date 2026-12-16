@@ -99,7 +99,7 @@ export default function StudentContactReportPage() {
             <div><span>Mothers with mobile</span><strong>{report.mothersWithMobile}</strong></div>
             <div><span>Classes</span><strong>{report.classes}</strong></div>
           </div>
-          <div className="mt-3 overflow-x-auto">
+          <div className="esk-table-scroll mt-3">
             <table className="esk-receipt-table">
               <thead>
                 <tr>

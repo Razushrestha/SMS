@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Query, UseGuards } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Query, UseGuards } from "@nestjs/common";
 import { AuthGuard } from "../auth/auth.guard";
 import { CurrentUser, type AuthUser } from "../auth/current-user.decorator";
 import { SchoolService } from "./school.service";
@@ -88,14 +88,107 @@ export class SchoolController {
     return this.school.deleteClass(user.tenantId, id);
   }
 
+  @Get("class-teachers")
+  classTeachers(@CurrentUser() user: AuthUser) {
+    return this.school.listClassTeachers(user.tenantId);
+  }
+
+  @Post("class-teachers")
+  saveClassTeacher(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.school.saveClassTeacher(user.tenantId, body);
+  }
+
+  @Patch("class-teachers/:id")
+  updateClassTeacher(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: Record<string, unknown>) {
+    return this.school.saveClassTeacher(user.tenantId, body, id);
+  }
+
+  @Delete("class-teachers/:id")
+  deleteClassTeacher(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.school.deleteClassTeacher(user.tenantId, id);
+  }
+
+  @Get("sections")
+  sections(@CurrentUser() user: AuthUser) {
+    return this.school.listSections(user.tenantId);
+  }
+
+  @Post("sections")
+  addSection(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.school.addSection(user.tenantId, body);
+  }
+
+  @Patch("sections/:id")
+  updateSection(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: Record<string, unknown>) {
+    return this.school.updateSection(user.tenantId, id, body);
+  }
+
+  @Delete("sections/:id")
+  deleteSection(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.school.deleteSection(user.tenantId, id);
+  }
+
+  @Get("subject-catalog")
+  subjectCatalog(@CurrentUser() user: AuthUser, @Query("optional") optional?: string) {
+    return this.school.listSubjectCatalog(user.tenantId, optional);
+  }
+
+  @Post("subject-catalog")
+  addCatalogSubject(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.school.addCatalogSubject(user.tenantId, body);
+  }
+
+  @Patch("subject-catalog/:id")
+  updateCatalogSubject(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: Record<string, unknown>) {
+    return this.school.updateCatalogSubject(user.tenantId, id, body);
+  }
+
+  @Delete("subject-catalog/:id")
+  deleteCatalogSubject(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.school.deleteCatalogSubject(user.tenantId, id);
+  }
+
+  @Get("assigned-subjects")
+  assignedSubjects(
+    @CurrentUser() user: AuthUser,
+    @Query("classId") classId: string,
+    @Query("sectionId") sectionId: string,
+  ) {
+    return this.school.listAssignedSubjects(user.tenantId, classId, sectionId);
+  }
+
+  @Put("assigned-subjects")
+  saveAssignedSubjects(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.school.saveAssignedSubjects(user.tenantId, body);
+  }
+
+  @Delete("assigned-subjects/:id")
+  deleteAssignedSubject(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.school.deleteAssignedSubject(user.tenantId, id);
+  }
+
   @Get("subjects")
-  subjects(@CurrentUser() user: AuthUser, @Query("classId") classId: string) {
-    return this.school.listSubjects(user.tenantId, classId);
+  subjects(@CurrentUser() user: AuthUser, @Query("classId") classId: string, @Query("optional") optional?: string) {
+    return this.school.listSubjects(user.tenantId, classId, optional);
   }
 
   @Post("subjects")
   addSubject(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
     return this.school.addSubject(user.tenantId, body);
+  }
+
+  @Get("subjects/:id/optional-students")
+  optionalSubjectStudents(
+    @CurrentUser() user: AuthUser,
+    @Param("id") id: string,
+    @Query("sectionId") sectionId?: string,
+  ) {
+    return this.school.listOptionalSubjectStudents(user.tenantId, id, sectionId);
+  }
+
+  @Put("subjects/:id/optional-students")
+  saveOptionalSubjectStudents(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: Record<string, unknown>) {
+    return this.school.saveOptionalSubjectStudents(user.tenantId, id, body);
   }
 
   @Delete("subjects/:id")

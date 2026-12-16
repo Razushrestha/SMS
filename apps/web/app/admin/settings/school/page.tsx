@@ -127,14 +127,14 @@ export default function SchoolSettingsPage() {
 
   if (!preferences || !grading) {
     return (
-      <PageChrome icon="fa-light fa-sliders" crumbs={[{ label: "General Settings", href: "/admin/settings/institute" }, { label: "Theme & Language" }]}>
+      <PageChrome icon="fa-light fa-sliders" crumbs={[{ label: "Administration", href: "/admin/administration/setup" }, { label: "Admin Setup", href: "/admin/administration/setup" }, { label: "Theme & Language" }]}>
         <p className="text-sm text-[var(--esk-muted)]">{error || "Loading settings…"}</p>
       </PageChrome>
     );
   }
 
   return (
-    <PageChrome icon="fa-light fa-sliders" crumbs={[{ label: "General Settings", href: "/admin/settings/institute" }, { label: "Theme & Language" }]}>
+    <PageChrome icon="fa-light fa-sliders" crumbs={[{ label: "Administration", href: "/admin/administration/setup" }, { label: "Admin Setup", href: "/admin/administration/setup" }, { label: "Theme & Language" }]}>
       <form className="ts-page" onSubmit={saveTheme}>
         <header className="ts-hero">
           <h1>Theme Settings</h1>

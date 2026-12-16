@@ -45,6 +45,16 @@ function required(value: unknown, label: string) {
   return value.trim();
 }
 
+function hasLetter(value: string) {
+  for (const ch of value) {
+    const cp = ch.codePointAt(0) ?? 0;
+    if ((cp >= 65 && cp <= 90) || (cp >= 97 && cp <= 122)) return true;
+    if (cp >= 0xc0 && cp <= 0x24f) return true;
+    if (cp >= 0x900 && cp <= 0x97f) return true;
+  }
+  return false;
+}
+
 function amount(value: unknown, label: string) {
   const number = Number(value ?? 0);
   if (!Number.isFinite(number) || number < 0) {
@@ -145,7 +155,7 @@ export class FinanceService {
 
   async createHead(tenantId: string, body: Record<string, unknown>) {
     const type = this.headType(body.type);
-    const name = required(body.name, "Head name");
+    const name = this.headName(body.name);
     await this.assertUniqueName(tenantId, name);
     const [row] = await this.db
       .insert(accountHeads)
@@ -156,7 +166,7 @@ export class FinanceService {
 
   async updateHead(tenantId: string, id: string, body: Record<string, unknown>) {
     const current = await this.requireHead(tenantId, id);
-    const name = typeof body.name === "string" ? required(body.name, "Head name") : current.name;
+    const name = typeof body.name === "string" ? this.headName(body.name) : current.name;
     const type = body.type !== undefined ? this.headType(body.type) : current.type;
     if (name !== current.name) await this.assertUniqueName(tenantId, name, id);
     const [row] = await this.db
@@ -970,27 +980,49 @@ export class FinanceService {
   }
 
   private async findBillableStudent(tenantId: string, registration: string) {
-    const [student] = await this.db
-      .select({
-        id: students.id,
-        name: students.name,
-        registrationNo: students.registrationNo,
-        fatherName: students.fatherName,
-        classId: students.classId,
-        className: classes.name,
-        monthlyFee: classes.monthlyFee,
-        discountPercent: students.discountPercent,
-        discountType: students.discountType,
-        discountAmount: students.discountAmount,
-        discountReason: students.discountReason,
-        status: students.status,
-      })
+    const needle = registration.trim();
+    if (!needle) throw new BadRequestException("Student not found.");
+    const columns = {
+      id: students.id,
+      name: students.name,
+      registrationNo: students.registrationNo,
+      fatherName: students.fatherName,
+      classId: students.classId,
+      className: classes.name,
+      monthlyFee: classes.monthlyFee,
+      discountPercent: students.discountPercent,
+      discountType: students.discountType,
+      discountAmount: students.discountAmount,
+      discountReason: students.discountReason,
+      status: students.status,
+    };
+    const scoped = and(eq(students.tenantId, tenantId), eq(students.status, "active"));
+    const [exact] = await this.db
+      .select(columns)
       .from(students)
       .innerJoin(classes, eq(classes.id, students.classId))
-      .where(and(eq(students.tenantId, tenantId), eq(students.registrationNo, registration.trim()), eq(students.status, "active")))
+      .where(
+        and(
+          scoped,
+          sql`(
+            ${students.registrationNo} = ${needle}
+            or lower(coalesce(${students.portalUsername}, '')) = ${needle.toLowerCase()}
+            or lower(${students.name}) = ${needle.toLowerCase()}
+          )`,
+        ),
+      )
       .limit(1);
-    if (!student) throw new NotFoundException("Student not found.");
-    return student;
+    if (exact) return exact;
+    const like = `%${needle.replace(/[%_\\]/g, "\\$&")}%`;
+    const [fuzzy] = await this.db
+      .select(columns)
+      .from(students)
+      .innerJoin(classes, eq(classes.id, students.classId))
+      .where(and(scoped, sql`${students.name} ilike ${like}`))
+      .orderBy(asc(students.name))
+      .limit(1);
+    if (!fuzzy) throw new BadRequestException("Student not found.");
+    return fuzzy;
   }
 
   private async monthlyFeeAlreadyCharged(tenantId: string, studentId: string, month: string) {
@@ -1084,7 +1116,11 @@ export class FinanceService {
   }
 
   async generateInvoice(tenantId: string, body: Record<string, unknown>) {
-    const student = await this.findBillableStudent(tenantId, required(body.registration, "Student"));
+    const studentQuery =
+      (typeof body.registration === "string" && body.registration.trim()) ||
+      (typeof body.student === "string" && body.student.trim()) ||
+      "";
+    const student = await this.findBillableStudent(tenantId, required(studentQuery, "Student"));
     const context = await this.invoiceContext(tenantId, body);
     try {
       return await this.insertInvoice(tenantId, student, context);
@@ -1233,7 +1269,7 @@ export class FinanceService {
     const banks = await this.listBanks(tenantId);
     if (banks.length === 0) throw new ConflictException("Add a bank account before generating a fee invoice.");
     const bank = banks.find((row) => row.id === required(body.bankId, "Bank"));
-    if (!bank) throw new NotFoundException("Bank account not found");
+    if (!bank) throw new BadRequestException("Bank account not found");
     const month = monthKey(body.month);
     const dueDate = required(body.dueDate, "Due date");
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) throw new BadRequestException("Choose a valid due date");
@@ -1554,6 +1590,18 @@ export class FinanceService {
       .values({ tenantId, name, type, serial: await this.nextHeadSerial(tenantId) })
       .returning();
     return created;
+  }
+
+  private headName(value: unknown) {
+    const raw = typeof value === "number" ? String(value) : value;
+    const name = required(raw, "Head name");
+    if (name.length < 3 || name.length > 80) {
+      throw new BadRequestException("Head name must be 3 to 80 characters.");
+    }
+    if (/^\d+$/.test(name.replace(/\s/g, "")) || !hasLetter(name)) {
+      throw new BadRequestException("Head name must contain letters.");
+    }
+    return name;
   }
 
   private headType(value: unknown) {

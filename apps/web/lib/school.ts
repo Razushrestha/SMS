@@ -12,3 +12,9 @@ export function roleLabel(value: string) {
 }
 
 export const religions = ["Hinduism", "Buddhism", "Islam", "Christianity", "Kirat", "Sikhism", "Other"];
+
+export function guardianNameLabel(relation?: string | null) {
+  if (relation === "husband") return "Husband name";
+  if (relation === "father") return "Father name";
+  return "Father or husband name";
+}

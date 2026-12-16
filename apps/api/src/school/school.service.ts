@@ -14,6 +14,9 @@ import {
   employeeFormSettings,
   employees,
   salaryPayments,
+  academicSections,
+  assignedSubjects,
+  classSectionAssignments,
   families,
   familyGuardians,
   familyStatusEvents,
@@ -30,10 +33,12 @@ import {
   studentPromoteSettings,
   studentPromotions,
   students,
+  studentOptionalSubjects,
+  subjectCatalog,
   subjects,
   type Database,
 } from "@nepatronix/db";
-import { and, asc, count, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { SQL, and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import QRCode from "qrcode";
 import type { AuthUser } from "../auth/current-user.decorator";
 import { linkedStudentIds } from "../auth/children";
@@ -64,20 +69,130 @@ function required(value: unknown, label: string) {
   return value.trim();
 }
 
+const PERSON_NAME_ERROR = "Only alphabet letters should be written";
+
+function isAlphabetPersonName(value: string) {
+  const name = value.trim();
+  if (!name) return false;
+  let hasLetter = false;
+  for (const ch of name) {
+    if (ch === " " || ch === "'" || ch === "-") continue;
+    const cp = ch.codePointAt(0) ?? 0;
+    if (cp >= 48 && cp <= 57) return false;
+    if (cp === 0x200d || (cp >= 0xfe00 && cp <= 0xfe0f)) return false;
+    if ((cp >= 0x2600 && cp <= 0x27bf) || (cp >= 0x1f000 && cp <= 0x1ffff)) return false;
+    if ((cp >= 65 && cp <= 90) || (cp >= 97 && cp <= 122)) {
+      hasLetter = true;
+      continue;
+    }
+    if (cp <= 0x7f) return false;
+    if (/^\p{L}$/u.test(ch)) {
+      hasLetter = true;
+      continue;
+    }
+    if (/^\p{M}$/u.test(ch)) continue;
+    return false;
+  }
+  return hasLetter;
+}
+
+function personName(value: unknown, label: string, requiredField?: true): string;
+function personName(value: unknown, label: string, requiredField: false): string | null;
+function personName(value: unknown, label: string, requiredField = true) {
+  if (!requiredField) {
+    const raw = optional(value);
+    if (!raw) return null;
+    if (!isAlphabetPersonName(raw)) {
+      throw new BadRequestException(PERSON_NAME_ERROR);
+    }
+    return raw;
+  }
+  const name = required(value, label);
+  if (!isAlphabetPersonName(name)) {
+    throw new BadRequestException(PERSON_NAME_ERROR);
+  }
+  return name;
+}
+
+const CLASS_NAME_ERROR = "Provided characters are not supported for the field";
+
+function isClassTitle(value: string) {
+  const name = value.trim();
+  if (!name) return false;
+  let hasToken = false;
+  for (const ch of name) {
+    if (ch === " " || ch === "-" || ch === "." || ch === "\u2013") continue;
+    const cp = ch.codePointAt(0) ?? 0;
+    if (cp === 0x200d || (cp >= 0xfe00 && cp <= 0xfe0f)) return false;
+    if ((cp >= 0x2600 && cp <= 0x27bf) || (cp >= 0x1f000 && cp <= 0x1ffff)) return false;
+    if ((cp >= 48 && cp <= 57) || (cp >= 65 && cp <= 90) || (cp >= 97 && cp <= 122)) {
+      hasToken = true;
+      continue;
+    }
+    if (cp <= 0x7f) return false;
+    if (/^\p{L}$/u.test(ch) || /^\p{Nd}$/u.test(ch)) {
+      hasToken = true;
+      continue;
+    }
+    if (/^\p{M}$/u.test(ch)) continue;
+    return false;
+  }
+  return hasToken;
+}
+
+function titledName(value: unknown, label: string) {
+  const name = required(value, label);
+  if (!isClassTitle(name)) {
+    throw new BadRequestException(CLASS_NAME_ERROR);
+  }
+  return name;
+}
+
+function className(value: unknown) {
+  return titledName(value, "Class name");
+}
+
 function optional(value: unknown) {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
   return trimmed.length ? trimmed : null;
 }
 
-function ageInYears(dateOfBirth: string | null, today: string) {
-  if (!dateOfBirth) return null;
-  const [year, month, day] = dateOfBirth.split("-").map(Number);
+function calendarDay(value: unknown) {
+  if (value == null || value === "") return null;
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    return `${value.getUTCFullYear()}-${String(value.getUTCMonth() + 1).padStart(2, "0")}-${String(value.getUTCDate()).padStart(2, "0")}`;
+  }
+  const match = String(value).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) return null;
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  return `${match[1]}-${match[2]}-${match[3]}`;
+}
+
+function ageInYears(dateOfBirth: unknown, today: string) {
+  const born = calendarDay(dateOfBirth);
+  if (!born) return null;
+  const [year, month, day] = born.split("-").map(Number);
   const [todayYear, todayMonth, todayDay] = today.split("-").map(Number);
   if (!year || !todayYear) return null;
   let age = todayYear - year;
   if (todayMonth < month || (todayMonth === month && todayDay < day)) age -= 1;
-  return age < 0 ? null : age;
+  return Number.isFinite(age) && age >= 0 ? age : null;
+}
+
+function discountLabel(row: { discountType: string; discountPercent: string; discountAmount: string; discountReason: string }) {
+  if (row.discountType === "fixed") {
+    const amount = Number(row.discountAmount);
+    if (!Number.isFinite(amount)) return "";
+    const money = Number.isInteger(amount) ? String(amount) : amount.toFixed(2);
+    return `${money}${row.discountReason ? ` ${row.discountReason}` : ""}`.trim();
+  }
+  const percent = Number(row.discountPercent);
+  if (!Number.isFinite(percent)) return "";
+  const shown = Number.isInteger(percent) ? String(percent) : String(Math.round(percent * 100) / 100);
+  return `${shown}%`;
 }
 
 function photo(value: unknown, maxBytes = 100 * 1024 * 1024) {
@@ -94,12 +209,63 @@ function photo(value: unknown, maxBytes = 100 * 1024 * 1024) {
   return value;
 }
 
-function money(value: unknown, label: string) {
-  const amount = Number(value);
-  if (!Number.isFinite(amount) || amount < 0) {
+const MONEY_MAX = 9_999_999_999.99;
+
+function isNumericOverflow(error: unknown) {
+  let current: unknown = error;
+  for (let i = 0; i < 5 && current; i += 1) {
+    if (typeof current !== "object" || !current) break;
+    const rec = current as { code?: string; message?: string; cause?: unknown };
+    if (rec.code === "22003" || /numeric field overflow/i.test(rec.message ?? "")) return true;
+    current = rec.cause;
+  }
+  return false;
+}
+
+function money(value: unknown, label: string, tooMuch = `${label} is too much`) {
+  let raw = "";
+  if (typeof value === "number") {
+    if (!Number.isFinite(value) || value > MONEY_MAX) {
+      throw new BadRequestException(tooMuch);
+    }
+    if (value < 0) {
+      throw new BadRequestException(`${label} must be zero or more`);
+    }
+    raw = value.toFixed(2);
+  } else if (typeof value === "string") {
+    raw = value.trim().replace(/,/g, "");
+  }
+  if (!raw) {
     throw new BadRequestException(`${label} must be zero or more`);
   }
-  return amount.toFixed(2);
+  if (/[eE]/.test(raw)) {
+    const amount = Number(raw);
+    if (!Number.isFinite(amount) || amount > MONEY_MAX) {
+      throw new BadRequestException(tooMuch);
+    }
+    if (amount < 0) {
+      throw new BadRequestException(`${label} must be zero or more`);
+    }
+    raw = amount.toFixed(2);
+  }
+  if (!/^\d+(?:\.\d{1,2})?$/.test(raw)) {
+    throw new BadRequestException(`${label} must be zero or more`);
+  }
+  if (raw.split(".")[0].length > 10) {
+    throw new BadRequestException(tooMuch);
+  }
+  const amount = Number(raw);
+  if (!Number.isFinite(amount) || amount > MONEY_MAX) {
+    throw new BadRequestException(tooMuch);
+  }
+  if (amount < 0) {
+    throw new BadRequestException(`${label} must be zero or more`);
+  }
+  const formatted = (Math.round(amount * 100) / 100).toFixed(2);
+  if (/[eE]/.test(formatted) || formatted.split(".")[0].length > 10) {
+    throw new BadRequestException(tooMuch);
+  }
+  return formatted;
 }
 
 function isoDate(value: unknown, label: string, requiredField = false) {
@@ -169,6 +335,7 @@ export class SchoolService {
         monthlySalary: employees.monthlySalary,
         status: employees.status,
         fatherOrHusband: employees.fatherOrHusband,
+        fatherOrHusbandRelation: employees.fatherOrHusbandRelation,
         nationalId: employees.nationalId,
         education: employees.education,
         gender: employees.gender,
@@ -351,13 +518,22 @@ export class SchoolService {
     if (religion && !religions.includes(religion)) {
       throw new BadRequestException("Choose a valid religion");
     }
+    const guardianName = personName(body.fatherOrHusband, "Name", false);
+    const guardianRelation = optional(body.fatherOrHusbandRelation);
+    if (guardianRelation && guardianRelation !== "father" && guardianRelation !== "husband") {
+      throw new BadRequestException("Choose Father or Husband");
+    }
+    if (guardianName && !guardianRelation) {
+      throw new BadRequestException("Choose whether this is the father or the husband");
+    }
     return {
-      name: required(body.name, "Employee name"),
+      name: personName(body.name, "Employee name"),
       phone: optional(body.phone) ?? "",
       joiningDate: isoDate(body.joiningDate, "Date of joining", true) as string,
       staffRole: role as (typeof STAFF_ROLES)[number],
-      monthlySalary: money(body.monthlySalary, "Monthly salary"),
-      fatherOrHusband: optional(body.fatherOrHusband),
+      monthlySalary: money(body.monthlySalary, "Monthly salary", "Employee salary is too much"),
+      fatherOrHusband: guardianName,
+      fatherOrHusbandRelation: guardianName ? guardianRelation : null,
       nationalId: optional(body.nationalId),
       education: optional(body.education),
       gender,
@@ -373,29 +549,67 @@ export class SchoolService {
   }
 
   async createEmployee(tenantId: string, body: Record<string, unknown>) {
-    const [row] = await this.db
-      .insert(employees)
-      .values({
-        tenantId,
-        staffCode: await this.nextStaffCode(tenantId),
-        ...this.staffValues(body, photo(body.photoUrl, 100 * 1024) ?? null),
-      })
-      .returning();
-    return withStaffDesignation(row);
+    const values = this.staffValues(body, photo(body.photoUrl, 100 * 1024) ?? null);
+    try {
+      return await this.db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`employee-create:${tenantId}`}))`);
+      const [recent] = await tx
+        .select()
+        .from(employees)
+        .where(
+          and(
+            eq(employees.tenantId, tenantId),
+            eq(employees.name, values.name),
+            eq(employees.phone, values.phone),
+            eq(employees.joiningDate, values.joiningDate),
+            gte(employees.createdAt, new Date(Date.now() - 15_000)),
+          ),
+        )
+        .limit(1);
+      if (recent) return withStaffDesignation(recent);
+      const codes = await tx.select({ staffCode: employees.staffCode }).from(employees).where(eq(employees.tenantId, tenantId));
+      let max = 0;
+      for (const row of codes) {
+        const match = /^EMP-(\d+)$/i.exec(row.staffCode ?? "");
+        if (match) max = Math.max(max, Number(match[1]));
+      }
+      const [row] = await tx
+        .insert(employees)
+        .values({
+          tenantId,
+          staffCode: `EMP-${String(max + 1).padStart(4, "0")}`,
+          ...values,
+        })
+        .returning();
+      return withStaffDesignation(row);
+    });
+    } catch (error) {
+      if (isNumericOverflow(error)) {
+        throw new BadRequestException("Employee salary is too much");
+      }
+      throw error;
+    }
   }
 
   async updateEmployee(tenantId: string, id: string, body: Record<string, unknown>) {
     await this.requireEmployee(tenantId, id);
     const status = body.status === "inactive" ? "inactive" : "active";
-    const [row] = await this.db
-      .update(employees)
-      .set({
-        ...this.staffValues(body, photo(body.photoUrl, 100 * 1024)),
-        status,
-      })
-      .where(and(eq(employees.id, id), eq(employees.tenantId, tenantId)))
-      .returning();
-    return withStaffDesignation(row);
+    try {
+      const [row] = await this.db
+        .update(employees)
+        .set({
+          ...this.staffValues(body, photo(body.photoUrl, 100 * 1024)),
+          status,
+        })
+        .where(and(eq(employees.id, id), eq(employees.tenantId, tenantId)))
+        .returning();
+      return withStaffDesignation(row);
+    } catch (error) {
+      if (isNumericOverflow(error)) {
+        throw new BadRequestException("Employee salary is too much");
+      }
+      throw error;
+    }
   }
 
   async deleteEmployee(tenantId: string, id: string) {
@@ -423,7 +637,7 @@ export class SchoolService {
         updatedAt: classes.updatedAt,
       })
       .from(classes)
-      .innerJoin(employees, eq(employees.id, classes.teacherId))
+      .leftJoin(employees, eq(employees.id, classes.teacherId))
       .where(eq(classes.tenantId, tenantId))
       .orderBy(classes.name);
     const stats = await this.db
@@ -437,50 +651,210 @@ export class SchoolService {
       .where(and(eq(students.tenantId, tenantId), eq(students.status, "active")))
       .groupBy(students.classId);
     const byClass = new Map(stats.map((row) => [row.classId, row]));
+    const links = await this.db
+      .select({
+        classId: classSectionAssignments.classId,
+        sectionId: academicSections.id,
+        name: academicSections.name,
+      })
+      .from(classSectionAssignments)
+      .innerJoin(academicSections, eq(academicSections.id, classSectionAssignments.sectionId))
+      .where(eq(classSectionAssignments.tenantId, tenantId))
+      .orderBy(asc(academicSections.name));
+    const sectionStats = await this.db
+      .select({
+        classId: students.classId,
+        sectionId: students.sectionId,
+        total: count(),
+      })
+      .from(students)
+      .where(and(eq(students.tenantId, tenantId), eq(students.status, "active")))
+      .groupBy(students.classId, students.sectionId);
+    const sectionCount = new Map(sectionStats.map((row) => [`${row.classId}:${row.sectionId ?? ""}`, row.total]));
+    const sectionsByClass = new Map<string, { id: string; name: string; studentCount: number }[]>();
+    for (const link of links) {
+      const list = sectionsByClass.get(link.classId) ?? [];
+      list.push({
+        id: link.sectionId,
+        name: link.name,
+        studentCount: sectionCount.get(`${link.classId}:${link.sectionId}`) ?? 0,
+      });
+      sectionsByClass.set(link.classId, list);
+    }
     return rows.map((row) => {
       const stat = byClass.get(row.id);
       const studentCount = stat?.total ?? 0;
       const boys = stat?.boys ?? 0;
       const girls = stat?.girls ?? 0;
       const unspecified = Math.max(0, studentCount - boys - girls);
-      return { ...row, studentCount, boys, girls, unspecified };
+      return {
+        ...row,
+        teacherName: row.teacherName ?? "",
+        studentCount,
+        boys,
+        girls,
+        unspecified,
+        sections: sectionsByClass.get(row.id) ?? [],
+      };
     });
   }
 
-  async createClass(tenantId: string, body: Record<string, unknown>) {
-    const teacherId = required(body.teacherId, "Class teacher");
+  private async requireSection(tenantId: string, id: string) {
+    const [row] = await this.db
+      .select({ id: academicSections.id })
+      .from(academicSections)
+      .where(and(eq(academicSections.id, id), eq(academicSections.tenantId, tenantId)))
+      .limit(1);
+    if (!row) throw new BadRequestException("Section is required");
+    return row.id;
+  }
+
+  private async attachClassSection(tenantId: string, classId: string, sectionId: string) {
+    await this.requireSection(tenantId, sectionId);
+    await this.db
+      .insert(classSectionAssignments)
+      .values({ tenantId, classId, sectionId })
+      .onConflictDoNothing({ target: [classSectionAssignments.classId, classSectionAssignments.sectionId] });
+  }
+
+  listClassTeachers(tenantId: string) {
+    return this.db
+      .select({
+        id: classSectionAssignments.id,
+        classId: classes.id,
+        className: classes.name,
+        sectionId: academicSections.id,
+        sectionName: academicSections.name,
+        teacherId: employees.id,
+        teacherName: employees.name,
+      })
+      .from(classSectionAssignments)
+      .innerJoin(classes, eq(classes.id, classSectionAssignments.classId))
+      .innerJoin(academicSections, eq(academicSections.id, classSectionAssignments.sectionId))
+      .innerJoin(employees, eq(employees.id, classSectionAssignments.teacherId))
+      .where(eq(classSectionAssignments.tenantId, tenantId))
+      .orderBy(asc(classes.name), asc(academicSections.name));
+  }
+
+  async saveClassTeacher(tenantId: string, body: Record<string, unknown>, id?: string) {
+    const classId = required(body.classId, "Class");
+    const sectionId = required(body.sectionId, "Section");
+    const teacherId = required(body.teacherId, "Teacher");
+    await this.requireClass(tenantId, classId);
+    await this.requireSection(tenantId, sectionId);
     await this.requireEmployee(tenantId, teacherId);
+    let row;
     try {
-      const [row] = await this.db
-        .insert(classes)
-        .values({
-          tenantId,
-          name: required(body.name, "Class name"),
-          monthlyFee: money(body.monthlyFee, "Monthly tuition"),
-          teacherId,
-        })
-        .returning();
-      return row;
+      if (id) {
+        const [updated] = await this.db
+          .update(classSectionAssignments)
+          .set({ classId, sectionId, teacherId })
+          .where(and(eq(classSectionAssignments.id, id), eq(classSectionAssignments.tenantId, tenantId)))
+          .returning();
+        if (!updated) throw new NotFoundException("Class teacher not found");
+        row = updated;
+      } else {
+        const [saved] = await this.db
+          .insert(classSectionAssignments)
+          .values({ tenantId, classId, sectionId, teacherId })
+          .onConflictDoUpdate({
+            target: [classSectionAssignments.classId, classSectionAssignments.sectionId],
+            set: { teacherId },
+          })
+          .returning();
+        row = saved;
+      }
     } catch (error) {
-      this.rethrowUnique(error, "A class with this name already exists");
+      if (error instanceof NotFoundException) throw error;
+      this.rethrowUnique(error, "This class already has a teacher for that section");
     }
+    await this.db
+      .update(classes)
+      .set({ teacherId, updatedAt: new Date() })
+      .where(and(eq(classes.id, classId), eq(classes.tenantId, tenantId)));
+    return row;
+  }
+
+  async deleteClassTeacher(tenantId: string, id: string) {
+    const [row] = await this.db
+      .update(classSectionAssignments)
+      .set({ teacherId: null })
+      .where(and(eq(classSectionAssignments.id, id), eq(classSectionAssignments.tenantId, tenantId)))
+      .returning({ id: classSectionAssignments.id });
+    if (!row) throw new NotFoundException("Class teacher not found");
+    return { ok: true };
+  }
+
+  private async defaultClassTeacher(tenantId: string) {
+    const [row] = await this.db
+      .select({ id: employees.id })
+      .from(employees)
+      .where(eq(employees.tenantId, tenantId))
+      .orderBy(asc(employees.name))
+      .limit(1);
+    if (!row) throw new BadRequestException("Add an employee before creating a class");
+    return row.id;
+  }
+
+  async createClass(tenantId: string, body: Record<string, unknown>) {
+    const name = className(body.name);
+    const sectionId = optional(body.sectionId);
+    const [existing] = await this.db
+      .select()
+      .from(classes)
+      .where(and(eq(classes.tenantId, tenantId), eq(classes.name, name)))
+      .limit(1);
+    if (existing) {
+      if (!sectionId) throw new ConflictException("A class with this name already exists");
+      await this.attachClassSection(tenantId, existing.id, sectionId);
+      return existing;
+    }
+    const teacherId = optional(body.teacherId) ?? (await this.defaultClassTeacher(tenantId));
+    await this.requireEmployee(tenantId, teacherId);
+    const monthlyFee =
+      body.monthlyFee === undefined || body.monthlyFee === null || body.monthlyFee === ""
+        ? "0"
+        : money(body.monthlyFee, "Monthly tuition");
+    const [row] = await this.db
+      .insert(classes)
+      .values({
+        tenantId,
+        name,
+        monthlyFee,
+        teacherId,
+      })
+      .returning();
+    if (sectionId) await this.attachClassSection(tenantId, row.id, sectionId);
+    return row;
   }
 
   async updateClass(tenantId: string, id: string, body: Record<string, unknown>) {
-    await this.requireClass(tenantId, id);
-    const teacherId = required(body.teacherId, "Class teacher");
+    const [current] = await this.db
+      .select()
+      .from(classes)
+      .where(and(eq(classes.id, id), eq(classes.tenantId, tenantId)))
+      .limit(1);
+    if (!current) throw new NotFoundException("Class not found");
+    const teacherId = optional(body.teacherId) ?? current.teacherId;
     await this.requireEmployee(tenantId, teacherId);
+    const name = body.name === undefined ? current.name : className(body.name);
+    const monthlyFee =
+      body.monthlyFee === undefined || body.monthlyFee === null || body.monthlyFee === ""
+        ? current.monthlyFee
+        : money(body.monthlyFee, "Monthly tuition");
     try {
       const [row] = await this.db
         .update(classes)
         .set({
-          name: required(body.name, "Class name"),
-          monthlyFee: money(body.monthlyFee, "Monthly tuition"),
+          name,
+          monthlyFee,
           teacherId,
           updatedAt: new Date(),
         })
         .where(and(eq(classes.id, id), eq(classes.tenantId, tenantId)))
         .returning();
+      const sectionId = optional(body.sectionId);
+      if (sectionId) await this.attachClassSection(tenantId, id, sectionId);
       return row;
     } catch (error) {
       this.rethrowUnique(error, "A class with this name already exists");
@@ -493,11 +867,58 @@ export class SchoolService {
     return { ok: true };
   }
 
-  listSubjects(tenantId: string, classId: string) {
+  listSections(tenantId: string) {
+    return this.db
+      .select()
+      .from(academicSections)
+      .where(eq(academicSections.tenantId, tenantId))
+      .orderBy(asc(academicSections.name));
+  }
+
+  async addSection(tenantId: string, body: Record<string, unknown>) {
+    try {
+      const [row] = await this.db
+        .insert(academicSections)
+        .values({ tenantId, name: titledName(body.name, "Section name") })
+        .returning();
+      return row;
+    } catch (error) {
+      this.rethrowUnique(error, "A section with this name already exists");
+    }
+  }
+
+  async updateSection(tenantId: string, id: string, body: Record<string, unknown>) {
+    try {
+      const [row] = await this.db
+        .update(academicSections)
+        .set({ name: titledName(body.name, "Section name"), updatedAt: new Date() })
+        .where(and(eq(academicSections.id, id), eq(academicSections.tenantId, tenantId)))
+        .returning();
+      if (!row) throw new NotFoundException("Section not found");
+      return row;
+    } catch (error) {
+      if (error instanceof NotFoundException) throw error;
+      this.rethrowUnique(error, "A section with this name already exists");
+    }
+  }
+
+  async deleteSection(tenantId: string, id: string) {
+    const result = await this.db
+      .delete(academicSections)
+      .where(and(eq(academicSections.id, id), eq(academicSections.tenantId, tenantId)))
+      .returning({ id: academicSections.id });
+    if (!result.length) throw new NotFoundException("Section not found");
+    return { ok: true };
+  }
+
+  listSubjects(tenantId: string, classId: string, optional?: string) {
+    const filters = [eq(subjects.tenantId, tenantId), eq(subjects.classId, classId)];
+    if (optional === "1" || optional === "true") filters.push(eq(subjects.optional, true));
+    if (optional === "0" || optional === "false") filters.push(eq(subjects.optional, false));
     return this.db
       .select()
       .from(subjects)
-      .where(and(eq(subjects.tenantId, tenantId), eq(subjects.classId, classId)))
+      .where(and(...filters))
       .orderBy(subjects.name);
   }
 
@@ -514,8 +935,9 @@ export class SchoolService {
         .values({
           tenantId,
           classId,
-          name: required(body.name, "Subject name"),
+          name: titledName(body.name, "Subject name"),
           totalMarks,
+          optional: body.optional === true || body.optional === "true" || body.optional === "1",
         })
         .returning();
       return row;
@@ -533,8 +955,259 @@ export class SchoolService {
     return { ok: true };
   }
 
-  listFamilies(tenantId: string) {
+  private subjectKind(value: unknown) {
+    const raw = String(value ?? "theory").trim().toLowerCase();
+    if (raw !== "theory" && raw !== "practical") throw new BadRequestException("Subject type must be Theory or Practical");
+    return raw;
+  }
+
+  private subjectCode(value: unknown) {
+    const code = required(value, "Subject code");
+    if (!isClassTitle(code)) throw new BadRequestException(CLASS_NAME_ERROR);
+    return code;
+  }
+
+  listSubjectCatalog(tenantId: string, optional?: string) {
+    const filters = [eq(subjectCatalog.tenantId, tenantId)];
+    if (optional === "1" || optional === "true") filters.push(eq(subjectCatalog.optional, true));
+    if (optional === "0" || optional === "false") filters.push(eq(subjectCatalog.optional, false));
     return this.db
+      .select()
+      .from(subjectCatalog)
+      .where(and(...filters))
+      .orderBy(asc(subjectCatalog.name));
+  }
+
+  private catalogOptional(value: unknown) {
+    return value === true || value === "true" || value === "1";
+  }
+
+  async addCatalogSubject(tenantId: string, body: Record<string, unknown>) {
+    try {
+      const [row] = await this.db
+        .insert(subjectCatalog)
+        .values({
+          tenantId,
+          name: titledName(body.name, "Subject name"),
+          kind: this.subjectKind(body.kind),
+          code: this.subjectCode(body.code),
+          optional: this.catalogOptional(body.optional),
+        })
+        .returning();
+      return row;
+    } catch (error) {
+      this.rethrowUnique(error, "A subject with this name or code already exists");
+    }
+  }
+
+  async updateCatalogSubject(tenantId: string, id: string, body: Record<string, unknown>) {
+    const [current] = await this.db
+      .select()
+      .from(subjectCatalog)
+      .where(and(eq(subjectCatalog.id, id), eq(subjectCatalog.tenantId, tenantId)))
+      .limit(1);
+    if (!current) throw new NotFoundException("Subject not found");
+    try {
+      const [row] = await this.db
+        .update(subjectCatalog)
+        .set({
+          name: titledName(body.name, "Subject name"),
+          kind: this.subjectKind(body.kind),
+          code: this.subjectCode(body.code),
+          optional: this.catalogOptional(body.optional),
+          updatedAt: new Date(),
+        })
+        .where(and(eq(subjectCatalog.id, id), eq(subjectCatalog.tenantId, tenantId)))
+        .returning();
+      if (!row) throw new NotFoundException("Subject not found");
+      await this.db
+        .update(subjects)
+        .set({ name: row.name, optional: row.optional })
+        .where(and(eq(subjects.tenantId, tenantId), eq(subjects.name, current.name)));
+      return row;
+    } catch (error) {
+      if (error instanceof NotFoundException) throw error;
+      this.rethrowUnique(error, "A subject with this name or code already exists");
+    }
+  }
+
+  async deleteCatalogSubject(tenantId: string, id: string) {
+    const result = await this.db
+      .delete(subjectCatalog)
+      .where(and(eq(subjectCatalog.id, id), eq(subjectCatalog.tenantId, tenantId)))
+      .returning({ id: subjectCatalog.id });
+    if (!result.length) throw new NotFoundException("Subject not found");
+    return { ok: true };
+  }
+
+  listAssignedSubjects(tenantId: string, classId: string, sectionId: string) {
+    if (!classId?.trim() || !sectionId?.trim()) throw new BadRequestException("Class and section are required");
+    return this.db
+      .select({
+        id: assignedSubjects.id,
+        classId: assignedSubjects.classId,
+        sectionId: assignedSubjects.sectionId,
+        catalogId: assignedSubjects.catalogId,
+        classSubjectId: subjects.id,
+        name: subjectCatalog.name,
+        kind: subjectCatalog.kind,
+        code: subjectCatalog.code,
+        optional: subjectCatalog.optional,
+      })
+      .from(assignedSubjects)
+      .innerJoin(subjectCatalog, eq(subjectCatalog.id, assignedSubjects.catalogId))
+      .leftJoin(
+        subjects,
+        and(eq(subjects.classId, assignedSubjects.classId), eq(subjects.name, subjectCatalog.name), eq(subjects.tenantId, tenantId)),
+      )
+      .where(
+        and(
+          eq(assignedSubjects.tenantId, tenantId),
+          eq(assignedSubjects.classId, classId),
+          eq(assignedSubjects.sectionId, sectionId),
+        ),
+      )
+      .orderBy(asc(subjectCatalog.name));
+  }
+
+  private async ensureClassSubject(tenantId: string, classId: string, name: string, optional = false) {
+    const [existing] = await this.db
+      .select({ id: subjects.id })
+      .from(subjects)
+      .where(and(eq(subjects.tenantId, tenantId), eq(subjects.classId, classId), eq(subjects.name, name)))
+      .limit(1);
+    if (existing) {
+      await this.db.update(subjects).set({ optional }).where(eq(subjects.id, existing.id));
+      return existing;
+    }
+    const [row] = await this.db
+      .insert(subjects)
+      .values({ tenantId, classId, name, totalMarks: 100, optional })
+      .onConflictDoNothing()
+      .returning({ id: subjects.id });
+    return row;
+  }
+
+  async saveAssignedSubjects(tenantId: string, body: Record<string, unknown>) {
+    const classId = required(body.classId, "Class");
+    const sectionId = required(body.sectionId, "Section");
+    await this.requireClass(tenantId, classId);
+    await this.requireSection(tenantId, sectionId);
+    await this.attachClassSection(tenantId, classId, sectionId);
+    const raw = Array.isArray(body.catalogIds) ? body.catalogIds : [];
+    const catalogIds = [...new Set(raw.map((value) => String(value ?? "").trim()).filter(Boolean))];
+    const catalog =
+      catalogIds.length === 0
+        ? []
+        : await this.db
+            .select()
+            .from(subjectCatalog)
+            .where(and(eq(subjectCatalog.tenantId, tenantId), inArray(subjectCatalog.id, catalogIds)));
+    if (catalog.length !== catalogIds.length) throw new BadRequestException("A selected subject is not in the catalog");
+    await this.db.transaction(async (tx) => {
+      await tx
+        .delete(assignedSubjects)
+        .where(
+          and(eq(assignedSubjects.tenantId, tenantId), eq(assignedSubjects.classId, classId), eq(assignedSubjects.sectionId, sectionId)),
+        );
+      if (catalog.length) {
+        await tx.insert(assignedSubjects).values(
+          catalog.map((item) => ({ tenantId, classId, sectionId, catalogId: item.id })),
+        );
+      }
+    });
+    for (const item of catalog) {
+      await this.ensureClassSubject(tenantId, classId, item.name, item.optional);
+    }
+    return this.listAssignedSubjects(tenantId, classId, sectionId);
+  }
+
+  async deleteAssignedSubject(tenantId: string, id: string) {
+    const result = await this.db
+      .delete(assignedSubjects)
+      .where(and(eq(assignedSubjects.id, id), eq(assignedSubjects.tenantId, tenantId)))
+      .returning({ id: assignedSubjects.id });
+    if (!result.length) throw new NotFoundException("Assigned subject not found");
+    return { ok: true };
+  }
+
+  private async requireOptionalSubject(tenantId: string, subjectId: string) {
+    const [subject] = await this.db
+      .select()
+      .from(subjects)
+      .where(and(eq(subjects.id, subjectId), eq(subjects.tenantId, tenantId)));
+    if (!subject) throw new NotFoundException("Subject not found");
+    if (!subject.optional) throw new BadRequestException("That subject is not optional");
+    return subject;
+  }
+
+  async listOptionalSubjectStudents(tenantId: string, subjectId: string, sectionId?: string) {
+    const subject = await this.requireOptionalSubject(tenantId, subjectId);
+    const filters = [eq(students.tenantId, tenantId), eq(students.classId, subject.classId)];
+    if (sectionId?.trim()) {
+      await this.requireSection(tenantId, sectionId);
+      filters.push(or(eq(students.sectionId, sectionId), isNull(students.sectionId)) as SQL);
+    }
+    const people = await this.db
+      .select({
+        id: students.id,
+        name: students.name,
+        registrationNo: students.registrationNo,
+        classId: students.classId,
+        className: classes.name,
+        fatherName: students.fatherName,
+        status: students.status,
+      })
+      .from(students)
+      .innerJoin(classes, eq(classes.id, students.classId))
+      .where(and(...filters))
+      .orderBy(students.name);
+    const assigned = await this.db
+      .select({ studentId: studentOptionalSubjects.studentId })
+      .from(studentOptionalSubjects)
+      .where(and(eq(studentOptionalSubjects.tenantId, tenantId), eq(studentOptionalSubjects.subjectId, subjectId)));
+    const taken = new Set(assigned.map((row) => row.studentId));
+    return people.map((row) => ({ ...row, assigned: taken.has(row.id) }));
+  }
+
+  async saveOptionalSubjectStudents(tenantId: string, subjectId: string, body: Record<string, unknown>) {
+    const subject = await this.requireOptionalSubject(tenantId, subjectId);
+    const sectionId = optional(body.sectionId);
+    if (sectionId) await this.requireSection(tenantId, sectionId);
+    const raw = Array.isArray(body.studentIds) ? body.studentIds : [];
+    const studentIds = [...new Set(raw.map((value) => String(value ?? "").trim()).filter(Boolean))];
+    const peopleFilters = [eq(students.tenantId, tenantId), eq(students.classId, subject.classId)];
+    if (sectionId) peopleFilters.push(or(eq(students.sectionId, sectionId), isNull(students.sectionId)) as SQL);
+    const people = await this.db
+      .select({ id: students.id })
+      .from(students)
+      .where(and(...peopleFilters));
+    const allowed = new Set(people.map((row) => row.id));
+    if (studentIds.some((id) => !allowed.has(id))) {
+      throw new BadRequestException("A selected student is not in this class and section");
+    }
+    const sectionStudentIds = people.map((row) => row.id);
+    await this.db.transaction(async (tx) => {
+      if (sectionStudentIds.length) {
+        await tx.delete(studentOptionalSubjects).where(
+          and(
+            eq(studentOptionalSubjects.tenantId, tenantId),
+            eq(studentOptionalSubjects.subjectId, subjectId),
+            inArray(studentOptionalSubjects.studentId, sectionStudentIds),
+          ),
+        );
+      }
+      if (studentIds.length) {
+        await tx.insert(studentOptionalSubjects).values(
+          studentIds.map((studentId) => ({ tenantId, studentId, subjectId })),
+        );
+      }
+    });
+    return this.listOptionalSubjectStudents(tenantId, subjectId, sectionId ?? undefined);
+  }
+
+  async listFamilies(tenantId: string) {
+    const rows = await this.db
       .select({
         id: families.id,
         code: families.code,
@@ -545,7 +1218,18 @@ export class SchoolService {
       })
       .from(families)
       .where(eq(families.tenantId, tenantId))
-      .orderBy(families.name);
+      .orderBy(asc(families.name));
+    const active = rows.filter((row) => row.status !== "inactive");
+    const guardians = tableReady(familyGuardians)
+      ? await this.db
+          .select({ familyId: familyGuardians.familyId, name: familyGuardians.name })
+          .from(familyGuardians)
+          .where(eq(familyGuardians.tenantId, tenantId))
+      : [];
+    return active.map((row) => ({
+      ...row,
+      members: guardians.filter((guardian) => guardian.familyId === row.id && guardian.name).map((guardian) => guardian.name),
+    }));
   }
 
   async familyRecords(tenantId: string, query: Record<string, unknown> = {}) {
@@ -1008,10 +1692,10 @@ export class SchoolService {
       registrationNo: row.registrationNo,
       name: row.name,
       fatherName: row.fatherName,
-      className: row.className,
-      discount: row.discountType === "fixed" ? `${row.discountAmount} ${row.discountReason}`.trim() : `${Number(row.discountPercent)}%`,
-      admissionDate: row.admissionDate,
-      dateOfBirth: row.dateOfBirth,
+      className: row.className || "",
+      discount: discountLabel(row),
+      admissionDate: calendarDay(row.admissionDate) ?? "",
+      dateOfBirth: calendarDay(row.dateOfBirth),
       age: ageInYears(row.dateOfBirth, today),
       gender: row.gender,
       birthId: row.birthId,
@@ -1094,11 +1778,20 @@ export class SchoolService {
     if (!query) return [];
     const rows = await this.listStudents(tenantId);
     return rows
-      .filter(
-        (row) =>
-          row.name.toLowerCase().includes(query) ||
-          row.registrationNo.toLowerCase().includes(query),
-      )
+      .filter((row) => {
+        const name = row.name.toLowerCase();
+        const registration = row.registrationNo.toLowerCase();
+        return name.startsWith(query) || registration.startsWith(query) || name.includes(query) || registration.includes(query);
+      })
+      .sort((left, right) => {
+        const rank = (name: string, registration: string) => {
+          if (name.startsWith(query) || registration.startsWith(query)) return 0;
+          return 1;
+        };
+        const delta = rank(left.name.toLowerCase(), left.registrationNo.toLowerCase()) - rank(right.name.toLowerCase(), right.registrationNo.toLowerCase());
+        if (delta !== 0) return delta;
+        return left.name.localeCompare(right.name);
+      })
       .slice(0, 8)
       .map((row) => ({
         id: row.id,
@@ -1613,8 +2306,12 @@ export class SchoolService {
   private studentValues(tenantId: string, body: Record<string, unknown>, classId: string, familyId: string | null) {
     const discountType = body.discountType === "fixed" ? "fixed" : body.discountType === "percent" || body.discountType === undefined || body.discountType === "" ? "percent" : null;
     if (!discountType) throw new BadRequestException("Choose a discount type");
-    const discount = Number(body.discountPercent ?? 0);
-    if (!Number.isFinite(discount) || discount < 0 || discount > 100) {
+    const discountRaw = String(body.discountPercent ?? "").trim();
+    if (!/^\d+(?:\.\d{1,2})?$/.test(discountRaw)) {
+      throw new BadRequestException("Discount percent must be between 0 and 100");
+    }
+    const discount = Number(discountRaw);
+    if (discount > 100) {
       throw new BadRequestException("Discount percent must be between 0 and 100");
     }
     const fixed = Number(body.discountAmount ?? 0);

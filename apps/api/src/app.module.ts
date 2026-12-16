@@ -18,6 +18,7 @@ import { ReportsModule } from "./reports/reports.module";
 import { AssistantModule } from "./assistant/assistant.module";
 import { DashboardModule } from "./dashboard/dashboard.module";
 import { SchoolModule } from "./school/school.module";
+import { OfficeModule } from "./office/office.module";
 import { JobsModule } from "./jobs/jobs.module";
 import { HealthModule } from "./health/health.module";
 
@@ -32,6 +33,7 @@ import { HealthModule } from "./health/health.module";
     PlatformModule,
     InstituteModule,
     SchoolModule,
+    OfficeModule,
     FinanceModule,
     AttendanceModule,
     LearningModule,

@@ -6,6 +6,27 @@ import { api } from "@/lib/api";
 
 type Head = { id: string; serial?: number; name: string; type: "income" | "expense" };
 
+const HEAD_NAME_LETTERS_ERROR = "Head name must contain letters.";
+const HEAD_NAME_LENGTH_ERROR = "Head name must be 3 to 80 characters.";
+
+function hasLetter(value: string) {
+  for (const ch of value) {
+    const cp = ch.codePointAt(0) ?? 0;
+    if ((cp >= 65 && cp <= 90) || (cp >= 97 && cp <= 122)) return true;
+    if (cp >= 0xc0 && cp <= 0x24f) return true;
+    if (cp >= 0x900 && cp <= 0x97f) return true;
+  }
+  return false;
+}
+
+function headNameError(value: string) {
+  const name = value.trim();
+  if (!name) return "";
+  if (name.length < 3 || name.length > 80) return HEAD_NAME_LENGTH_ERROR;
+  if (/^\d+$/.test(name.replace(/\s/g, "")) || !hasLetter(name)) return HEAD_NAME_LETTERS_ERROR;
+  return "";
+}
+
 export default function AccountsPage() {
   const [heads, setHeads] = useState<Head[]>([]);
   const [error, setError] = useState("");
@@ -37,6 +58,11 @@ export default function AccountsPage() {
   async function saveHead(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
+    const nameIssue = headNameError(name);
+    if (nameIssue) {
+      setError(nameIssue);
+      return;
+    }
     try {
       if (editing) {
         await api(`/account-heads/${editing.id}`, { method: "PATCH", body: JSON.stringify({ name, type }) });
@@ -69,7 +95,23 @@ export default function AccountsPage() {
           <h2><i className="fa-light fa-plus" /> {editing ? "Edit Account Head" : "Add Account Head"}</h2>
           <label>
             <span>Head name <em>*</em></span>
-            <input value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. Electricity Bill" required />
+            <input
+              value={name}
+              type="text"
+              inputMode="text"
+              autoComplete="off"
+              onChange={(event) => {
+                const next = event.target.value;
+                setName(next);
+                const issue = headNameError(next);
+                if (issue) setError(issue);
+                else if (error === HEAD_NAME_LETTERS_ERROR || error === HEAD_NAME_LENGTH_ERROR) setError("");
+              }}
+              placeholder="e.g. Electricity Bill"
+              minLength={3}
+              maxLength={80}
+              required
+            />
           </label>
           <label>
             <span>Head type <em>*</em></span>
@@ -81,7 +123,7 @@ export default function AccountsPage() {
           </label>
           {error ? <p className="coa-error">{error}</p> : null}
           <div className="coa-form-actions">
-            <button className="esk-btn-primary" type="submit">
+            <button className="esk-btn-primary" type="submit" disabled={Boolean(headNameError(name))}>
               <i className="fa-light fa-floppy-disk" /> {editing ? "Update Head" : "Save Head"}
             </button>
             {editing ? (

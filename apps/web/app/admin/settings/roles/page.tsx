@@ -83,7 +83,7 @@ export default function RolesPage() {
   }
 
   return (
-    <PageChrome icon="fa-light fa-users-gear" crumbs={[{ label: "General Settings", href: "/admin/settings/institute" }, { label: "Roles" }]}>
+    <PageChrome icon="fa-light fa-users-gear" crumbs={[{ label: "Administration", href: "/admin/administration/setup" }, { label: "Admin Setup", href: "/admin/administration/setup" }, { label: "Roles" }]}>
       <p className="mb-3 max-w-2xl text-sm text-[var(--esk-muted)]">A role opens only the menus listed here. The password for a new login is shown once and is not stored.</p>
       {error ? <p className="mb-3 text-sm text-red-600">{error}</p> : null}
       {note ? <p className="mb-3 text-sm text-[var(--esk-purple)]">{note}</p> : null}

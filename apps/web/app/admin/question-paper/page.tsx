@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Field, control } from "@/components/auth-card";
 import { FilterCard, PageChrome } from "@/components/page-chrome";
 import { api, type Institute } from "@/lib/api";
+import { isSchoolTitle } from "@/lib/school-title";
 
 type Exam = { id: string; name: string; startDate: string; endDate: string; status: string };
 type SetupSubject = {
@@ -17,6 +18,11 @@ type SetupSubject = {
   examDate: string | null;
   startsAt: string | null;
 };
+type Question = { key: string; text: string };
+
+function blankQuestions(count: number): Question[] {
+  return Array.from({ length: count }, (_, index) => ({ key: `q-${index + 1}-${Math.random().toString(36).slice(2, 7)}`, text: "" }));
+}
 
 export default function QuestionPaperPage() {
   const [exams, setExams] = useState<Exam[]>([]);
@@ -25,6 +31,7 @@ export default function QuestionPaperPage() {
   const [subjectId, setSubjectId] = useState("");
   const [institute, setInstitute] = useState<Institute | null>(null);
   const [blankLines, setBlankLines] = useState(8);
+  const [questions, setQuestions] = useState<Question[]>(() => blankQuestions(5));
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -45,16 +52,34 @@ export default function QuestionPaperPage() {
     }
     api<{ subjects: SetupSubject[] }>(`/learning/exams/${examId}/setup`)
       .then((data) => {
-        const included = data.subjects.filter((row) => row.included);
-        setSubjects(included.length ? included : data.subjects);
-        setSubjectId((included[0] ?? data.subjects[0])?.subjectId ?? "");
+        const included = data.subjects.filter(
+          (row) => row.included && isSchoolTitle(row.subjectName) && isSchoolTitle(row.className),
+        );
+        setSubjects(included);
+        setSubjectId((current) => (included.some((row) => row.subjectId === current) ? current : included[0]?.subjectId ?? ""));
       })
       .catch((err: Error) => setError(err.message));
   }, [examId]);
 
+  useEffect(() => {
+    setQuestions(blankQuestions(5));
+  }, [examId, subjectId]);
+
   const exam = exams.find((row) => row.id === examId) ?? null;
   const subject = subjects.find((row) => row.subjectId === subjectId) ?? null;
-  const lines = useMemo(() => Array.from({ length: Math.max(3, Math.min(20, blankLines)) }, (_, index) => index + 1), [blankLines]);
+  const lines = useMemo(() => Array.from({ length: Math.max(1, Math.min(20, blankLines)) }, (_, index) => index + 1), [blankLines]);
+
+  function setQuestionText(key: string, text: string) {
+    setQuestions((current) => current.map((row) => (row.key === key ? { ...row, text } : row)));
+  }
+
+  function addQuestion() {
+    setQuestions((current) => [...current, { key: `q-${Date.now()}`, text: "" }]);
+  }
+
+  function removeQuestion(key: string) {
+    setQuestions((current) => (current.length <= 1 ? current : current.filter((row) => row.key !== key)));
+  }
 
   return (
     <PageChrome
@@ -68,7 +93,7 @@ export default function QuestionPaperPage() {
       }
     >
       <p className="mb-3 text-sm text-[var(--esk-muted)] print:hidden">
-        Print a blank paper shell from an exam subject. Marks and schedule come from exam setup; write questions by hand or paste later.
+        Type each question next to its number, add more questions if you need them, then print. Answer lines stay blank for students.
       </p>
       {error ? <p className="mb-3 text-sm text-red-600 print:hidden">{error}</p> : null}
       <div className="print:hidden">
@@ -81,10 +106,10 @@ export default function QuestionPaperPage() {
           </Field>
           <Field label="Subject">
             <select className={control} value={subjectId} onChange={(event) => setSubjectId(event.target.value)}>
-              {subjects.length === 0 ? <option value="">No subjects in setup</option> : null}
+              {subjects.length === 0 ? <option value="">No subjects included in this exam</option> : null}
               {subjects.map((row) => (
                 <option key={row.subjectId} value={row.subjectId}>
-                  {row.className} · {row.subjectName}{row.included ? "" : " (not included)"}
+                  {row.className} · {row.subjectName}
                 </option>
               ))}
             </select>
@@ -93,7 +118,7 @@ export default function QuestionPaperPage() {
             <input
               className={control}
               type="number"
-              min={3}
+              min={1}
               max={20}
               value={blankLines}
               onChange={(event) => setBlankLines(Number(event.target.value) || 8)}
@@ -121,13 +146,34 @@ export default function QuestionPaperPage() {
           </div>
           <div className="esk-qp-section">
             <h3>Section A — Answer in the space provided</h3>
-            {lines.map((number) => (
-              <div key={number}>
-                <p className="text-sm font-semibold text-[var(--esk-navy)]">Q{number}.</p>
-                <div className="esk-qp-blank" />
-                <div className="esk-qp-blank" />
+            {questions.map((question, index) => (
+              <div className="esk-qp-item" key={question.key}>
+                <div className="esk-qp-qrow">
+                  <p className="esk-qp-num">Q{index + 1}.</p>
+                  <textarea
+                    className="esk-qp-q"
+                    value={question.text}
+                    onChange={(event) => setQuestionText(question.key, event.target.value)}
+                    placeholder="Type the question here"
+                    rows={2}
+                  />
+                  <button
+                    className="esk-qp-remove print:hidden"
+                    type="button"
+                    disabled={questions.length <= 1}
+                    onClick={() => removeQuestion(question.key)}
+                  >
+                    Remove
+                  </button>
+                </div>
+                {lines.map((line) => (
+                  <div className="esk-qp-blank" key={`${question.key}-${line}`} />
+                ))}
               </div>
             ))}
+            <button className="esk-btn-ghost mt-3 print:hidden" type="button" onClick={addQuestion}>
+              <i className="fa-light fa-plus" /> Add question
+            </button>
           </div>
           <p className="mt-6 text-center text-xs text-[var(--esk-muted)]">— End of paper —</p>
         </article>
@@ -136,7 +182,7 @@ export default function QuestionPaperPage() {
           <p className="text-sm text-[var(--esk-muted)]">
             {exams.length === 0
               ? "Create an exam first, then open Question Paper again."
-              : "Add subjects to this exam under Exams → setup, then print a paper shell here."}
+              : "Include subjects for this exam under Exams → setup. Only those subjects appear here."}
           </p>
         </div>
       )}

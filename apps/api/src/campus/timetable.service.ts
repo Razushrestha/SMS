@@ -6,6 +6,8 @@ import {
   classes,
   employees,
   parentStudents,
+  academicSections,
+  classSectionAssignments,
   periods,
   rooms,
   students,
@@ -17,7 +19,7 @@ import {
   timetableSubstitutions,
   type Database,
 } from "@nepatronix/db";
-import { SQL, and, asc, count, desc, eq, isNull, ne } from "drizzle-orm";
+import { SQL, and, asc, count, desc, eq, isNull, ne, or } from "drizzle-orm";
 import { DB } from "../db/db.module";
 import { weekdays } from "./traits";
 
@@ -25,7 +27,7 @@ const PERIOD_KINDS = ["teaching", "break", "lunch", "assembly", "activity"] as c
 const ROOM_TYPES = ["classroom", "computer_lab", "science_lab", "library", "other"] as const;
 const DEFAULT_DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
 
-type SlotDraft = { weekday: string; periodId: string; roomId: string; subjectId: string; teacherId: string };
+type SlotDraft = { weekday: string; periodId: string; roomId: string; subjectId: string; teacherId: string; sectionId: string };
 
 function required(value: unknown, label: string) {
   if (typeof value !== "string" || value.trim().length === 0) throw new BadRequestException(`${label} is required`);
@@ -34,6 +36,14 @@ function required(value: unknown, label: string) {
 
 function optionalText(value: unknown) {
   return typeof value === "string" ? value.trim() : "";
+}
+
+function requiredCapacity(value: unknown) {
+  const raw = typeof value === "number" ? String(value) : typeof value === "string" ? value.trim() : "";
+  if (!raw) throw new BadRequestException("Capacity is required");
+  const capacity = Number(raw);
+  if (!Number.isInteger(capacity) || capacity < 0) throw new BadRequestException("Capacity must be a whole number");
+  return capacity;
 }
 
 @Injectable()
@@ -121,7 +131,7 @@ export class TimetableService {
         tenantId,
         name: required(body.name, "Room"),
         roomType: optionalText(body.roomType) || "classroom",
-        capacity: Math.max(0, Number(body.capacity) || 0),
+        capacity: requiredCapacity(body.capacity),
         building: optionalText(body.building),
         status: body.status === "inactive" ? "inactive" : "active",
       })
@@ -137,7 +147,7 @@ export class TimetableService {
       .set({
         ...(typeof body.name === "string" ? { name: required(body.name, "Room") } : {}),
         ...(typeof body.roomType === "string" ? { roomType: body.roomType } : {}),
-        ...(body.capacity !== undefined ? { capacity: Math.max(0, Number(body.capacity) || 0) } : {}),
+        ...(body.capacity !== undefined ? { capacity: requiredCapacity(body.capacity) } : {}),
         ...(typeof body.building === "string" ? { building: body.building.trim() } : {}),
         ...(typeof body.status === "string" ? { status: body.status === "inactive" ? "inactive" : "active" } : {}),
       })
@@ -234,12 +244,19 @@ export class TimetableService {
     return { ok: true };
   }
 
-  async classTimetable(tenantId: string, classId: string, actor?: { id: string; role: string; studentId: string | null }) {
+  async classTimetable(
+    tenantId: string,
+    classId: string,
+    actor?: { id: string; role: string; studentId: string | null },
+    sectionId?: string,
+  ) {
     const classroom = await this.requireClass(tenantId, classId);
     await this.assertClassAccess(tenantId, classId, actor);
     const settings = await this.settings(tenantId);
     const periodRows = await this.periods(tenantId);
-    const slots = (await this.slotRows(tenantId)).filter((row) => row.classId === classId);
+    const slots = (await this.slotRows(tenantId)).filter(
+      (row) => row.classId === classId && (!sectionId?.trim() || row.sectionId === sectionId),
+    );
     const staff = actor ? !["student", "parent", "teacher"].includes(actor.role) : true;
     const [plan] = staff
       ? await this.db
@@ -330,17 +347,22 @@ export class TimetableService {
     const dup = this.planWarnings(payload);
     if (dup.length) throw new BadRequestException(dup[0]);
     const settings = await this.settings(tenantId);
+    const sectionId = await this.resolveSectionId(tenantId, classId, body.sectionId ?? payload[0]?.sectionId);
+    const drafts: Array<SlotDraft & { classId: string }> = [];
     for (const item of payload) {
       if (!settings.weekdays.includes(item.weekday)) throw new BadRequestException(`${item.weekday} is not a working day`);
       const period = await this.requirePeriod(tenantId, item.periodId);
       if (period.kind !== "teaching") throw new BadRequestException(`${period.name} is not a teaching period`);
-      await this.validatedDraft(tenantId, { ...item, classId });
-      await this.assertLiveConflicts(tenantId, { ...item, classId }, undefined, classId);
+      const draft = await this.validatedDraft(tenantId, { ...item, classId, sectionId: item.sectionId || sectionId });
+      await this.assertLiveConflicts(tenantId, draft, undefined, { classId, sectionId });
+      drafts.push(draft);
     }
     await this.db.transaction(async (tx) => {
-      await tx.delete(timetableSlots).where(and(eq(timetableSlots.tenantId, tenantId), eq(timetableSlots.classId, classId)));
-      if (payload.length) {
-        await tx.insert(timetableSlots).values(payload.map((item) => ({ tenantId, classId, ...item })));
+      await tx
+        .delete(timetableSlots)
+        .where(and(eq(timetableSlots.tenantId, tenantId), eq(timetableSlots.classId, classId), eq(timetableSlots.sectionId, sectionId)));
+      if (drafts.length) {
+        await tx.insert(timetableSlots).values(drafts.map((item) => ({ tenantId, ...item })));
       }
       const [draft] = await tx
         .select({ id: timetablePlans.id })
@@ -382,7 +404,7 @@ export class TimetableService {
       });
       await this.notifyPublish(tenantId, actor, classroom.name, classId, payload.length);
     }
-    return this.classTimetable(tenantId, classId);
+    return this.classTimetable(tenantId, classId, undefined, sectionId);
   }
 
   async availability(tenantId: string, teacherId: string) {
@@ -446,6 +468,7 @@ export class TimetableService {
         roomId: item.roomId,
         subjectId: mapped,
         teacherId: item.teacherId,
+        sectionId: "sectionId" in item && typeof item.sectionId === "string" ? item.sectionId : "",
       });
     }
     if (!payload.length) throw new BadRequestException(warnings[0] || "Nothing could be copied. Match subject names on the target class first.");
@@ -460,6 +483,7 @@ export class TimetableService {
   async generate(tenantId: string, body: Record<string, unknown>) {
     const classId = required(body.classId, "Class");
     await this.requireClass(tenantId, classId);
+    const sectionId = await this.resolveSectionId(tenantId, classId, body.sectionId);
     const settings = await this.settings(tenantId);
     const days = settings.weekdays;
     const periodRows = (await this.periods(tenantId)).filter((row) => row.status === "active");
@@ -471,8 +495,9 @@ export class TimetableService {
     const loads = Array.isArray(body.loads) ? body.loads : [];
     if (!loads.length) throw new BadRequestException("Add subject frequency and teachers");
     const published = await this.slotRows(tenantId);
-    const busy = new Set(published.filter((slot) => slot.classId !== classId).map((slot) => `${slot.weekday}|${slot.periodId}|${slot.teacherId}`));
-    const roomBusy = new Set(published.filter((slot) => slot.classId !== classId).map((slot) => `${slot.weekday}|${slot.periodId}|${slot.roomId}`));
+    const other = published.filter((slot) => slot.classId !== classId || slot.sectionId !== sectionId);
+    const busy = new Set(other.map((slot) => `${slot.weekday}|${slot.periodId}|${slot.teacherId}`));
+    const roomBusy = new Set(other.map((slot) => `${slot.weekday}|${slot.periodId}|${slot.roomId}`));
     const availability = await this.db.select().from(teacherAvailability).where(eq(teacherAvailability.tenantId, tenantId));
     const blocked = new Set(
       availability.filter((row) => !row.available).map((row) => `${row.teacherId}|${row.weekday}|${row.periodId}`),
@@ -512,7 +537,7 @@ export class TimetableService {
         const cell = open[0];
         const roomId = this.pickRoom(roomRows, preferredRoom, cell, placed, roomBusy);
         if (!roomId) break;
-        placed.push({ weekday: cell.weekday, periodId: cell.periodId, roomId, subjectId, teacherId });
+        placed.push({ weekday: cell.weekday, periodId: cell.periodId, roomId, subjectId, teacherId, sectionId });
         remaining -= 1;
       }
       if (remaining > 0) {
@@ -535,13 +560,18 @@ export class TimetableService {
     const from = required(body.from, "Source day");
     const to = required(body.to, "Target day");
     if (from === to) throw new BadRequestException("Choose two different days");
+    await this.requireClass(tenantId, classId);
+    const sectionId = await this.resolveSectionId(tenantId, classId, body.sectionId);
     const settings = await this.settings(tenantId);
     if (!settings.weekdays.includes(to)) throw new BadRequestException(`${to} is not a working day`);
-    const slots = (await this.slotRows(tenantId)).filter((slot) => slot.classId === classId && slot.weekday === from);
+    const slots = (await this.slotRows(tenantId)).filter(
+      (slot) => slot.classId === classId && slot.sectionId === sectionId && slot.weekday === from,
+    );
     const payload: SlotDraft[] = slots.map((slot) => ({
       weekday: to,
       periodId: slot.periodId,
       roomId: slot.roomId,
+      sectionId: slot.sectionId,
       subjectId: slot.subjectId,
       teacherId: slot.teacherId,
     }));
@@ -612,6 +642,7 @@ export class TimetableService {
         periodId: timetableSlots.periodId,
         roomId: timetableSlots.roomId,
         classId: timetableSlots.classId,
+        sectionId: timetableSlots.sectionId,
         subjectId: timetableSlots.subjectId,
         teacherId: timetableSlots.teacherId,
         periodName: periods.name,
@@ -634,6 +665,30 @@ export class TimetableService {
       .orderBy(periods.sortOrder);
   }
 
+  private async resolveSectionId(tenantId: string, classId: string, value: unknown) {
+    const requested = typeof value === "string" ? value.trim() : "";
+    if (requested) {
+      const [section] = await this.db
+        .select({ id: academicSections.id })
+        .from(academicSections)
+        .where(and(eq(academicSections.id, requested), eq(academicSections.tenantId, tenantId)))
+        .limit(1);
+      if (!section) throw new BadRequestException("Section is required");
+      await this.db
+        .insert(classSectionAssignments)
+        .values({ tenantId, classId, sectionId: requested })
+        .onConflictDoNothing({ target: [classSectionAssignments.classId, classSectionAssignments.sectionId] });
+      return requested;
+    }
+    const [link] = await this.db
+      .select({ sectionId: classSectionAssignments.sectionId })
+      .from(classSectionAssignments)
+      .where(and(eq(classSectionAssignments.tenantId, tenantId), eq(classSectionAssignments.classId, classId)))
+      .limit(1);
+    if (!link) throw new BadRequestException("Attach a section to this class first");
+    return link.sectionId;
+  }
+
   private async validatedDraft(tenantId: string, body: Record<string, unknown>): Promise<SlotDraft & { classId: string }> {
     const weekday = required(body.weekday, "Weekday");
     if (!weekdays.includes(weekday as (typeof weekdays)[number])) throw new BadRequestException("Choose a weekday");
@@ -644,6 +699,7 @@ export class TimetableService {
     const classId = required(body.classId, "Class");
     const subjectId = required(body.subjectId, "Subject");
     const teacherId = required(body.teacherId, "Teacher");
+    const sectionId = await this.resolveSectionId(tenantId, classId, body.sectionId);
     const period = await this.requirePeriod(tenantId, periodId);
     if (period.status === "inactive") throw new BadRequestException("That period is inactive");
     if (period.kind !== "teaching") throw new BadRequestException("Breaks, lunch, and assembly cannot take a class");
@@ -652,30 +708,39 @@ export class TimetableService {
     const subject = await this.requireSubject(tenantId, subjectId);
     if (subject.classId !== classId) throw new BadRequestException("That subject is not on this class");
     await this.requireTeacher(tenantId, teacherId);
-    return { weekday, periodId, roomId, classId, subjectId, teacherId };
+    return { weekday, periodId, roomId, classId, sectionId, subjectId, teacherId };
   }
 
-  private async assertLiveConflicts(tenantId: string, draft: SlotDraft & { classId: string }, ignoreId?: string, replaceClassId?: string) {
+  private async assertLiveConflicts(
+    tenantId: string,
+    draft: SlotDraft & { classId: string },
+    ignoreId?: string,
+    replacing?: { classId: string; sectionId: string },
+  ) {
     const samePeriod = and(eq(timetableSlots.tenantId, tenantId), eq(timetableSlots.weekday, draft.weekday), eq(timetableSlots.periodId, draft.periodId));
     const extra = ignoreId ? ne(timetableSlots.id, ignoreId) : undefined;
-    const classFilter = replaceClassId ? ne(timetableSlots.classId, replaceClassId) : undefined;
-    const roomWhere = [samePeriod, eq(timetableSlots.roomId, draft.roomId), extra, classFilter].filter((item): item is SQL => Boolean(item));
+    const skipReplacing = replacing
+      ? or(ne(timetableSlots.classId, replacing.classId), ne(timetableSlots.sectionId, replacing.sectionId))
+      : undefined;
+    const roomWhere = [samePeriod, eq(timetableSlots.roomId, draft.roomId), extra, skipReplacing].filter((item): item is SQL => Boolean(item));
     const [roomClash] = await this.db.select({ id: timetableSlots.id }).from(timetableSlots).where(and(...roomWhere)).limit(1);
     if (roomClash) throw new ConflictException("This classroom is already booked for that period.");
-    const classWhere = [samePeriod, eq(timetableSlots.classId, draft.classId), extra].filter((item): item is SQL => Boolean(item));
+    const classWhere = [samePeriod, eq(timetableSlots.classId, draft.classId), eq(timetableSlots.sectionId, draft.sectionId), extra].filter(
+      (item): item is SQL => Boolean(item),
+    );
     const [classClash] = await this.db.select({ id: timetableSlots.id }).from(timetableSlots).where(and(...classWhere)).limit(1);
-    if (classClash && !replaceClassId) throw new ConflictException("This class already has a subject in that period.");
-    const teacherWhere = [samePeriod, eq(timetableSlots.teacherId, draft.teacherId), extra, classFilter].filter((item): item is SQL => Boolean(item));
+    if (classClash && !replacing) throw new ConflictException("This class section already has a subject in that period.");
+    const teacherWhere = [samePeriod, eq(timetableSlots.teacherId, draft.teacherId), extra, skipReplacing].filter((item): item is SQL => Boolean(item));
     const [teacherClash] = await this.db.select({ id: timetableSlots.id }).from(timetableSlots).where(and(...teacherWhere)).limit(1);
     if (teacherClash) throw new ConflictException("This teacher is already booked for that period.");
   }
 
-  private detectConflicts(slots: Array<{ id: string; weekday: string; periodId: string; roomId: string; classId: string; teacherId: string; periodName: string; className: string; teacherName: string; roomName: string }>) {
+  private detectConflicts(slots: Array<{ id: string; weekday: string; periodId: string; roomId: string; classId: string; sectionId: string; teacherId: string; periodName: string; className: string; teacherName: string; roomName: string }>) {
     const conflicts: string[] = [];
     const seen = new Map<string, string>();
     for (const slot of slots) {
       for (const [key, label] of [
-        [`c:${slot.weekday}:${slot.periodId}:${slot.classId}`, `${slot.className} has two subjects in ${slot.weekday} ${slot.periodName}`],
+        [`c:${slot.weekday}:${slot.periodId}:${slot.classId}:${slot.sectionId}`, `${slot.className} has two subjects in ${slot.weekday} ${slot.periodName}`],
         [`t:${slot.weekday}:${slot.periodId}:${slot.teacherId}`, `${slot.teacherName} is double-booked on ${slot.weekday} ${slot.periodName}`],
         [`r:${slot.weekday}:${slot.periodId}:${slot.roomId}`, `${slot.roomName} is double-booked on ${slot.weekday} ${slot.periodName}`],
       ] as const) {
@@ -697,6 +762,7 @@ export class TimetableService {
         roomId: required(row.roomId, "Room"),
         subjectId: required(row.subjectId, "Subject"),
         teacherId: required(row.teacherId, "Teacher"),
+        sectionId: typeof row.sectionId === "string" ? row.sectionId : "",
       };
     });
   }
@@ -705,7 +771,7 @@ export class TimetableService {
     const warnings: string[] = [];
     const keys = new Set<string>();
     for (const item of payload) {
-      const key = `${item.weekday}|${item.periodId}`;
+      const key = `${item.sectionId}|${item.weekday}|${item.periodId}`;
       if (keys.has(key)) warnings.push(`Duplicate period on ${item.weekday}.`);
       keys.add(key);
     }

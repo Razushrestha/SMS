@@ -78,6 +78,7 @@ export default function EmployeeLoginPage() {
 
   return (
     <PageChrome
+      className="emp-login-desk"
       icon="fa-light fa-lock"
       crumbs={[{ label: "Employees", href: "/admin/employees" }, { label: "Manage Login" }]}
     >
@@ -92,58 +93,45 @@ export default function EmployeeLoginPage() {
           </span>
         </label>
       </div>
-      <section className="sl-card">
+      <section className="sl-card emp-login-card">
         <h1><i className="fa-solid fa-bars" /> Staff Login Credentials</h1>
-        <div className="sl-table-wrap">
-          <table className="sl-table">
-            <thead>
-              <tr>
-                <th>ID</th>
-                <th>Name</th>
-                <th>Designation</th>
-                <th>Username</th>
-                <th>Password</th>
-                <th className="print:hidden">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map((row) => {
-                const draft = drafts[row.id] ?? { username: row.username ?? "", password: "", reveal: false, hasPassword: row.hasPassword };
-                return (
-                  <tr key={row.id}>
-                    <td>{row.staffCode}</td>
-                    <td>{row.name}</td>
-                    <td>{roleLabel(row.staffRole)}</td>
-                    <td>
-                      <label className="sl-pill">
-                        <i className="fa-light fa-user" />
-                        <input value={draft.username} onChange={(event) => patch(row.id, { username: event.target.value })} />
-                      </label>
-                    </td>
-                    <td>
-                      <label className="sl-pill">
-                        <i className="fa-light fa-lock" />
-                        <input
-                          type={draft.reveal ? "text" : "password"}
-                          value={draft.password}
-                          placeholder={draft.hasPassword ? "••••••••••" : "Set password"}
-                          onChange={(event) => patch(row.id, { password: event.target.value })}
-                        />
-                        <button type="button" aria-label="Toggle password" onClick={() => patch(row.id, { reveal: !draft.reveal })}>
-                          <i className={`fa-light ${draft.reveal ? "fa-eye" : "fa-eye-slash"}`} />
-                        </button>
-                      </label>
-                    </td>
-                    <td className="print:hidden">
-                      <button className="sl-icon" type="button" aria-label={`Save ${row.name}`} onClick={() => void save(row)}>
-                        <i className="fa-light fa-floppy-disk" />
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+        <div className="emp-login-list">
+          {filtered.map((row) => {
+            const draft = drafts[row.id] ?? { username: row.username ?? "", password: "", reveal: false, hasPassword: row.hasPassword };
+            return (
+              <article className="emp-login-row" key={row.id}>
+                <header>
+                  <strong>{row.name}</strong>
+                  <span>{row.staffCode} · {roleLabel(row.staffRole)}</span>
+                </header>
+                <div className="emp-login-fields">
+                  <label className="sl-pill">
+                    <span className="emp-login-field-name">Username</span>
+                    <i className="fa-light fa-user" />
+                    <input value={draft.username} aria-label={`${row.name} username`} onChange={(event) => patch(row.id, { username: event.target.value })} />
+                  </label>
+                  <label className="sl-pill">
+                    <span className="emp-login-field-name">Password</span>
+                    <i className="fa-light fa-lock" />
+                    <input
+                      type={draft.reveal ? "text" : "password"}
+                      value={draft.password}
+                      aria-label={`${row.name} password`}
+                      placeholder={draft.hasPassword ? "••••••••••" : "Set password"}
+                      onChange={(event) => patch(row.id, { password: event.target.value })}
+                    />
+                    <button type="button" aria-label="Toggle password" onClick={() => patch(row.id, { reveal: !draft.reveal })}>
+                      <i className={`fa-light ${draft.reveal ? "fa-eye" : "fa-eye-slash"}`} />
+                    </button>
+                  </label>
+                  <button className="sl-icon emp-login-save" type="button" aria-label={`Save ${row.name}`} onClick={() => void save(row)}>
+                    <i className="fa-light fa-floppy-disk" />
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+          {filtered.length === 0 ? <p className="emp-login-empty">No staff matches that search.</p> : null}
         </div>
       </section>
     </PageChrome>

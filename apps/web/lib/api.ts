@@ -1,4 +1,5 @@
 function publicApiUrl() {
+  if (typeof window !== "undefined") return "";
   const raw = process.env.NEXT_PUBLIC_API_URL?.trim();
   if (!raw || raw === "same" || raw === "/") return "";
   return raw.replace(/\/$/, "");
@@ -53,23 +54,31 @@ export type Institute = {
 };
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_URL}/api${path}`, {
-    ...init,
-    credentials: "include",
-    headers: {
-      "Content-Type": "application/json",
-      ...(init?.headers ?? {}),
-    },
-  });
-  const data = await response.json().catch(() => ({}));
+  let response: Response;
+  try {
+    response = await fetch(`${publicApiUrl()}/api${path}`, {
+      ...init,
+      credentials: "include",
+      headers: {
+        "Content-Type": "application/json",
+        ...(init?.headers ?? {}),
+      },
+    });
+  } catch {
+    throw new Error("The school API could not be reached. Reload the page and try again.");
+  }
+  const data = await response.json().catch(() => ({} as { message?: unknown }));
   if (!response.ok) {
     const raw = Array.isArray(data.message) ? data.message.join(", ") : data.message;
-    const message =
-      response.status === 404
-        ? "The school API was not reached from this page. Rebuild the web app with API_PROXY_URL pointing at the API, then reload."
-        : !raw || raw === "Internal server error"
-          ? "The request could not be completed. Reload the page and try again."
-          : raw;
+    const apiMessage = typeof raw === "string" && raw.trim() ? raw.trim() : "";
+    const unreachable =
+      response.status === 404 &&
+      (!apiMessage || apiMessage === "Cannot GET /api" || /<!DOCTYPE html/i.test(apiMessage));
+    const message = unreachable
+      ? "The school API was not reached from this page. Rebuild the web app with API_PROXY_URL pointing at the API, then reload."
+      : !apiMessage || apiMessage === "Internal server error"
+        ? "The request could not be completed. Reload the page and try again."
+        : apiMessage;
     throw new Error(message);
   }
   return data as T;

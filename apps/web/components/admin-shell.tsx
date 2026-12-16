@@ -14,7 +14,7 @@ type FeeReminder = { estimated: string; symbol: string; message: string };
 const staffPortalRoles = new Set(["principal", "teacher", "accountant", "store_manager", "employee"]);
 const studentPortalRoles = new Set(["student"]);
 const parentPortalRoles = new Set(["parent"]);
-const staffHiddenMenus = new Set(["AI Assistant", "Online Store & POS", "SMS Services", "Devices", "Homework"]);
+const staffHiddenMenus = new Set(["AI Assistant", "Online Store & POS", "SMS Services", "Devices", "Admin Section", "Download Center", "Lesson Plan"]);
 
 function visibleNav(role: string) {
   if (studentPortalRoles.has(role)) {
@@ -31,7 +31,7 @@ function visibleNav(role: string) {
     })
     .filter(Boolean) as NavItem[];
   if (staffPortalRoles.has(role)) {
-    return items.filter((item) => !staffHiddenMenus.has(item.label) && item.label !== "General Settings");
+    return items.filter((item) => !staffHiddenMenus.has(item.label));
   }
   return items;
 }
@@ -135,7 +135,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   }, [query, user]);
 
   useEffect(() => {
-    const media = window.matchMedia("(max-width: 900px)");
+    const media = window.matchMedia("(max-width: 1024px)");
     const sync = () => {
       setMobileNav(media.matches);
       setSidebarOpen(!media.matches);
@@ -151,6 +151,15 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
     setInstituteOpen(false);
     setNotifOpen(false);
   }, [pathname, mobileNav]);
+
+  useEffect(() => {
+    if (!(mobileNav && sidebarOpen)) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previous;
+    };
+  }, [mobileNav, sidebarOpen]);
 
   async function logout() {
     await api("/auth/logout", { method: "POST" });
@@ -173,6 +182,8 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
     const text = menuQuery.trim().toLowerCase();
     if (!text) return true;
     if (item.label.toLowerCase().includes(text)) return true;
+    if (item.group?.toLowerCase().includes(text)) return true;
+    if (item.badge?.toLowerCase().includes(text)) return true;
     return (item.children ?? []).some((child) => child.label.toLowerCase().includes(text));
   });
   const isStudent = studentPortalRoles.has(user.role);
@@ -242,16 +253,17 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             <span>NEPATRONIX SMS</span>
           </Link>
           {canSearch ? (
-            <div className="relative">
+            <div className="esk-header-search-wrap">
               <input
                 className="esk-header-search"
                 name="studentSearch"
                 value={query}
-                placeholder="Search Student"
+                placeholder="Search student"
+                enterKeyHint="search"
                 onChange={(event) => setQuery(event.target.value)}
               />
               {hits ? (
-                <div className="esk-dropdown left-0 right-auto w-72">
+                <div className="esk-dropdown left-0 right-auto w-[min(18rem,calc(100vw-2rem))]">
                   {hits.length ? hits.map((hit) => (
                     <button key={hit.id} type="button" onClick={() => router.push(`/admin/students/${hit.id}`)}>
                       {hit.name} · {hit.registrationNo} · {hit.className}
@@ -261,7 +273,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
               ) : null}
             </div>
           ) : null}
-          <button className="esk-header-btn" type="button" aria-label="Fullscreen" onClick={fullscreen}>
+          <button className="esk-header-btn esk-desk-only" type="button" aria-label="Fullscreen" onClick={fullscreen}>
             <i className="fa-duotone fa-solid fa-expand" />
           </button>
         </div>
@@ -269,7 +281,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
         <div className="esk-header-right">
           {!staffPortal && canOpen(user.role, "/admin/settings/school") ? (
             <select
-              className="esk-lang"
+              className="esk-lang esk-desk-only"
               name="language"
               value={theme.language}
               onChange={(event) => {
@@ -284,7 +296,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             </select>
           ) : null}
           {staffPortal ? null : (
-            <button className="esk-header-btn" type="button" aria-label="Store" onClick={() => setEmptyNote("Nothing here.")}>
+            <button className="esk-header-btn esk-desk-only" type="button" aria-label="Store" onClick={() => setEmptyNote("Nothing here.")}>
               <i className="fa-duotone fa-solid fa-bag-shopping" />
             </button>
           )}
@@ -305,7 +317,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                 {feeReminder ? <span className="esk-notif-dot">{1}</span> : null}
               </button>
               {notifOpen ? (
-                <div className="esk-dropdown right-0 left-auto w-80">
+                <div className="esk-dropdown right-0 left-auto w-[min(20rem,calc(100vw-2rem))]">
                   {feeReminder ? (
                     <div className="px-3 py-2 text-left text-sm">
                       <strong className="block text-[11px] uppercase tracking-wide text-[#ff5a79]">FEE REMINDER</strong>
@@ -323,7 +335,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
               <button className="esk-header-btn relative" type="button" aria-label="Notifications" onClick={() => setEmptyNote("Nothing here.")}>
                 <i className="fa-duotone fa-solid fa-bell" />
               </button>
-              <button className="esk-header-btn" type="button" aria-label="Cart" onClick={() => setEmptyNote("Nothing here.")}>
+              <button className="esk-header-btn esk-desk-only" type="button" aria-label="Cart" onClick={() => setEmptyNote("Nothing here.")}>
                 <i className="fa-duotone fa-solid fa-cart-shopping" />
               </button>
             </>
@@ -381,42 +393,61 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
               <input value={menuQuery} placeholder="Search menu..." onChange={(event) => setMenuQuery(event.target.value)} />
             </div>
             <nav>
-              {items.map((item) => {
+              {items.map((item, index) => {
+                const group = item.group;
+                const showGroup = Boolean(group && items[index - 1]?.group !== group);
+                const leaveGroup = Boolean(!group && items[index - 1]?.group);
                 const active = item.href ? pathname === item.href : navPaths(item).some(pathMatches);
-                if (item.href) {
+                const block = item.href ? (
+                  <Link key={item.label} href={item.href} className={`esk-nav-link ${active ? "active" : ""}`}>
+                    <span className="esk-nav-icon"><i className={item.icon} /></span>
+                    <span>{item.label}</span>
+                    {item.badge ? <span className="esk-nav-badge">{item.badge}</span> : null}
+                  </Link>
+                ) : (
+                  (() => {
+                    const open = isOpen(item);
+                    return (
+                      <div key={item.label} className={`esk-nav-drop${open ? " open" : ""}${active ? " active" : ""}`}>
+                        <button
+                          className={`esk-nav-item ${active ? "active" : ""}`}
+                          type="button"
+                          aria-expanded={open}
+                          onClick={() => setOpenMenus((current) => ({ ...current, [item.label]: !open }))}
+                        >
+                          <span className="esk-nav-icon"><i className={item.icon} /></span>
+                          <span>{item.label}</span>
+                          {item.badge ? <span className="esk-nav-badge">{item.badge}</span> : null}
+                          <span className="esk-nav-caret"><i className={`fa-light ${open ? "fa-chevron-up" : "fa-chevron-down"}`} /></span>
+                        </button>
+                        {open ? (
+                          <ul className="esk-subnav">
+                            {item.children?.map((child) => (
+                              <li key={`${item.label}-${child.label}-${child.href}`}>
+                                <Link href={child.href} className={childActive(child.href) ? "active" : ""}>
+                                  <span>{child.label}</span>
+                                  {child.locked ? <i className="fa-light fa-lock esk-nav-lock" aria-hidden /> : null}
+                                </Link>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : null}
+                      </div>
+                    );
+                  })()
+                );
+                if (leaveGroup) {
                   return (
-                    <Link key={item.label} href={item.href} className={`esk-nav-link ${active ? "active" : ""}`}>
-                      <span className="esk-nav-icon"><i className={item.icon} /></span>
-                      <span>{item.label}</span>
-                    </Link>
+                    <div key={`break-${item.label}`} className="esk-nav-break">
+                      {block}
+                    </div>
                   );
                 }
-                const open = isOpen(item);
+                if (!showGroup) return block;
                 return (
-                  <div key={item.label}>
-                    <button
-                      className={`esk-nav-item ${active ? "active" : ""}`}
-                      type="button"
-                      aria-expanded={open}
-                      onClick={() => setOpenMenus((current) => ({ ...current, [item.label]: !open }))}
-                    >
-                      <span className="esk-nav-icon"><i className={item.icon} /></span>
-                      <span>{item.label}</span>
-                      <span className="esk-nav-caret"><i className={open ? "fa-light fa-minus" : "fa-light fa-plus"} /></span>
-                    </button>
-                    {open ? (
-                      <ul className="esk-subnav">
-                        {item.children?.map((child) => (
-                          <li key={`${item.label}-${child.label}-${child.href}`}>
-                            <Link href={child.href} className={childActive(child.href) ? "active" : ""}>
-                              <i className="fa-light fa-angle-right" />
-                              <span>{child.label}</span>
-                              {child.locked ? <i className="fa-light fa-lock esk-nav-lock" aria-hidden /> : null}
-                            </Link>
-                          </li>
-                        ))}
-                      </ul>
-                    ) : null}
+                  <div key={`group-${group}-${item.label}`}>
+                    <div className="esk-nav-heading">{group}</div>
+                    {block}
                   </div>
                 );
               })}

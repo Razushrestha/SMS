@@ -16,6 +16,7 @@ type Report = {
   monthlySalary: string;
   status: string;
   fatherOrHusband: string | null;
+  fatherOrHusbandRelation?: string | null;
   nationalId: string | null;
   education: string | null;
   gender: string | null;
@@ -106,7 +107,7 @@ export default function EmployeeReportPage() {
               <p className="mt-3 text-sm font-semibold">{person.salaryStatus}{person.latestSalary ? ` · ${person.latestSalary.month} · ${person.latestSalary.net}` : ""}</p>
               <table className="esk-receipt-table mt-3">
                 <tbody>
-                  <tr><td>Father or husband</td><td>{shown(person.fatherOrHusband)}</td></tr>
+                  <tr><td>{person.fatherOrHusbandRelation === "husband" ? "Husband name" : person.fatherOrHusbandRelation === "father" ? "Father name" : "Father or husband"}</td><td>{shown(person.fatherOrHusband)}</td></tr>
                   <tr><td>National ID</td><td>{shown(person.nationalId)}</td></tr>
                   <tr><td>Education</td><td>{shown(person.education)}</td></tr>
                   <tr><td>Gender</td><td>{shown(person.gender)}</td></tr>

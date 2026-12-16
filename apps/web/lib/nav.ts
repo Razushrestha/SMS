@@ -3,6 +3,8 @@ export type NavItem = {
   label: string;
   href?: string;
   icon: string;
+  group?: string;
+  badge?: string;
   children?: NavChild[];
 };
 
@@ -10,31 +12,100 @@ export const nav: NavItem[] = [
   { label: "Dashboard", href: "/admin", icon: "fa-light fa-house" },
   { label: "AI Assistant", href: "/admin/assistant", icon: "fa-light fa-sparkles" },
   {
-    label: "General Settings",
-    icon: "fa-light fa-gear",
+    label: "Admin Section",
+    icon: "fa-light fa-user-gear",
+    group: "Administration",
     children: [
-      { label: "Institute Profile", href: "/admin/settings/institute" },
-      { label: "Theme & Language", href: "/admin/settings/school" },
-      { label: "Account Settings", href: "/admin/settings/account" },
-      { label: "Roles & Permissions", href: "/admin/settings/roles" },
-      { label: "Build phases", href: "/admin/phases" },
-      { label: "Plan", href: "/admin/plan" },
+      { label: "Admission Query", href: "/admin/office/admission-query" },
+      { label: "Visitor Book", href: "/admin/office/visitors" },
+      { label: "Complaint", href: "/admin/office/complaints" },
+      { label: "Postal Receive", href: "/admin/office/postal-receive" },
+      { label: "Postal Dispatch", href: "/admin/office/postal-dispatch" },
+      { label: "Phone Call Log", href: "/admin/office/phone-calls" },
+      { label: "Admin Setup", href: "/admin/administration/setup" },
+      { label: "ID Card", href: "/admin/administration/id-cards" },
+      { label: "Certificate", href: "/admin/certificates/templates" },
+      { label: "Generate Certificate", href: "/admin/certificates" },
+      { label: "Generate ID Card", href: "/admin/administration/id-cards/generate" },
     ],
   },
   {
-    label: "Classes",
-    icon: "fa-light fa-pencil-ruler",
+    label: "Academics",
+    icon: "fa-light fa-graduation-cap",
+    group: "Administration",
     children: [
-      { label: "All Classes", href: "/admin/classes" },
-      { label: "New Class", href: "/admin/classes?new=1" },
+      { label: "Optional Subject", href: "/admin/academics/optional-subjects" },
+      { label: "Section", href: "/admin/academics/sections" },
+      { label: "Class", href: "/admin/classes" },
+      { label: "Subjects", href: "/admin/subjects" },
+      { label: "Assign Class Teacher", href: "/admin/academics/class-teachers" },
+      { label: "Assign Subject", href: "/admin/subjects/assign" },
+      { label: "Class Room", href: "/admin/timetable/rooms" },
+      { label: "Class Routine", href: "/admin/academics/class-routine" },
     ],
   },
   {
-    label: "Subjects",
-    icon: "fa-light fa-book",
+    label: "Study Material",
+    icon: "fa-light fa-folder",
+    group: "Administration",
     children: [
-      { label: "Classes With Subjects", href: "/admin/subjects" },
-      { label: "Assign Subjects", href: "/admin/subjects" },
+      { label: "Upload Content", href: "/admin/office/upload-content" },
+      { label: "Assignment", href: "/admin/office/assignment" },
+      { label: "Syllabus", href: "/admin/office/syllabus" },
+      { label: "Other Downloads", href: "/admin/office/other-downloads" },
+    ],
+  },
+  {
+    label: "Lesson Plan",
+    icon: "fa-light fa-list",
+    group: "Administration",
+    children: [
+      { label: "Lesson", href: "/admin/office/lessons" },
+      { label: "Topic", href: "/admin/office/topics" },
+      { label: "Topic Overview", href: "/admin/office/topic-overview" },
+      { label: "Lesson Plan", href: "/admin/office/lesson-plan" },
+      { label: "Lesson Plan Overview", href: "/admin/office/lesson-plan-overview" },
+    ],
+  },
+  {
+    label: "Bulk Print",
+    icon: "fa-light fa-print",
+    group: "Administration",
+    children: [
+      { label: "ID Card", href: "/admin/administration/id-cards/generate" },
+      { label: "Certificate", href: "/admin/certificates" },
+      { label: "Payroll Bulk Print", href: "/admin/salary/sheet" },
+      { label: "Fees Invoice Bulk Print", href: "/admin/fees/invoices" },
+      { label: "Fees Invoice Bulk Print Settings", href: "/admin/fees/settings" },
+    ],
+  },
+  {
+    label: "Download Center",
+    icon: "fa-light fa-download",
+    group: "Administration",
+    children: [
+      { label: "Content Type", href: "/admin/office/content-types" },
+      { label: "Content List", href: "/admin/office/content-list" },
+      { label: "Shared Content List", href: "/admin/office/shared-content" },
+      { label: "Video List", href: "/admin/office/videos" },
+    ],
+  },
+  {
+    label: "LMS",
+    icon: "fa-light fa-chalkboard-user",
+    group: "Administration",
+    badge: "Addon",
+    children: [
+      { label: "All Courses", href: "/admin/live" },
+      { label: "Add Course", href: "/admin/live" },
+      { label: "Pending Course", href: "/admin/office/pending-courses" },
+      { label: "Enroll History", href: "/admin/office/enroll-history" },
+      { label: "Purchase Log", href: "/admin/office/purchase-log" },
+      { label: "LMS Fees Invoice", href: "/admin/fees/invoices" },
+      { label: "Category List", href: "/admin/office/course-categories" },
+      { label: "Course Level", href: "/admin/office/course-levels" },
+      { label: "Vimeo Settings", href: "/admin/office/vimeo-settings" },
+      { label: "Settings", href: "/admin/settings/school" },
     ],
   },
   {
@@ -76,6 +147,7 @@ export const nav: NavItem[] = [
       { label: "Add Income", href: "/admin/accounts/income" },
       { label: "Add Expense", href: "/admin/accounts/expense" },
       { label: "Account Statement", href: "/admin/accounts/statement" },
+      { label: "Audit", href: "/admin/audit" },
     ],
   },
   {
@@ -147,7 +219,6 @@ export const nav: NavItem[] = [
       { label: "Classrooms", href: "/admin/timetable/rooms" },
     ],
   },
-  { label: "Homework", href: "/admin/homework", icon: "fa-light fa-book-open" },
   {
     label: "Behaviour & Skills",
     icon: "fa-light fa-eye",
@@ -168,7 +239,6 @@ export const nav: NavItem[] = [
       { label: "SMS Templates", href: "/admin/sms" },
     ],
   },
-  { label: "Live Class", href: "/admin/live", icon: "fa-light fa-video" },
   { label: "Question Paper", href: "/admin/question-paper", icon: "fa-light fa-file-lines" },
   {
     label: "Exams",
@@ -194,14 +264,6 @@ export const nav: NavItem[] = [
       { label: "Students report Card", href: "/admin/report-cards" },
       { label: "Customised Reports", href: "/admin/reports" },
       { label: "Accounts Report", href: "/admin/accounts/report" },
-    ],
-  },
-  {
-    label: "Certificates",
-    icon: "fa-light fa-medal",
-    children: [
-      { label: "Generate Certificate", href: "/admin/certificates" },
-      { label: "Certificate Templates", href: "/admin/certificates/templates" },
     ],
   },
   {

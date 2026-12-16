@@ -24,17 +24,27 @@ type Row = {
 
 type Report = { total: number; active: number; inactive: number; classes: number; rows: Row[] };
 
-function formatDate(value: string, format: string) {
-  const [year, month, day] = value.slice(0, 10).split("-");
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+function formatDate(value: string | null | undefined, format: string) {
+  const match = String(value ?? "").match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) return "–";
+  const year = match[1];
+  const month = match[2];
+  const day = match[3];
+  const monthIndex = Number(month) - 1;
+  if (monthIndex < 0 || monthIndex > 11 || Number(day) < 1 || Number(day) > 31) return "–";
   if (format === "yyyy-MM-dd") return `${year}-${month}-${day}`;
   if (format === "dd/MM/yyyy") return `${day}/${month}/${year}`;
-  const named = new Date(Number(year), Number(month) - 1, Number(day)).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
-  return named.replace(/ (\d{4})$/, ", $1");
+  return `${Number(day)} ${MONTHS[monthIndex]} ${year}`;
 }
 
 function shown(value: string | number | null | undefined) {
   if (value === null || value === undefined || value === "") return "–";
-  return String(value);
+  if (typeof value === "number" && !Number.isFinite(value)) return "–";
+  const text = String(value).trim();
+  if (!text || text === "NaN" || text === "Invalid Date" || text === "null" || text === "undefined") return "–";
+  return text;
 }
 
 export default function StudentInfoReportPage() {
@@ -89,7 +99,7 @@ export default function StudentInfoReportPage() {
             <div><span>Inactive</span><strong>{report.inactive}</strong></div>
             <div><span>Classes</span><strong>{report.classes}</strong></div>
           </div>
-          <div className="mt-3 overflow-x-auto">
+          <div className="esk-table-scroll mt-3">
             <table className="esk-receipt-table">
               <thead>
                 <tr>
@@ -105,8 +115,8 @@ export default function StudentInfoReportPage() {
                     <td>{row.registrationNo}</td>
                     <td className="whitespace-nowrap">{row.name}</td>
                     <td className="whitespace-nowrap">{shown(row.fatherName)}</td>
-                    <td className="whitespace-nowrap">{row.className}</td>
-                    <td className="whitespace-nowrap">{row.discount}</td>
+                    <td className="whitespace-nowrap">{shown(row.className)}</td>
+                    <td className="whitespace-nowrap">{shown(row.discount)}</td>
                     <td className="whitespace-nowrap">{formatDate(row.admissionDate, format)}</td>
                     <td className="whitespace-nowrap">{row.dateOfBirth ? formatDate(row.dateOfBirth, format) : "–"}</td>
                     <td>{shown(row.age)}</td>

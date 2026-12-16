@@ -63,9 +63,10 @@ export default function FeesPage() {
     setPreview(null);
     const reg = query.trim();
     if (!reg) return;
-    setRegistration(reg);
     try {
-      setPreview(await api<Preview>(`/fees/preview?registration=${encodeURIComponent(reg)}&month=${month}`));
+      const next = await api<Preview>(`/fees/preview?registration=${encodeURIComponent(reg)}&month=${month}`);
+      setRegistration(next.registrationNo || reg);
+      setPreview(next);
       setStudentReady(true);
     } catch (err) {
       setStudentReady(false);
@@ -256,10 +257,10 @@ export default function FeesPage() {
                   <div className="esk-fee-totals">
                     <p>Monthly fee <strong>{preview.monthlyFee}</strong></p>
                     <p>Discount <strong>{preview.discount}{preview.discountReason ? ` · ${preview.discountReason}` : ""}</strong></p>
-                    <p className="total">Total <strong>{preview.total}</strong></p>
+                    <p className="total">Outstanding <strong>{preview.total}</strong></p>
                   </div>
                   <div className="esk-fee-grid">
-                    <Field label="Date"><input className={control} name="date" type="date" required defaultValue={new Date().toISOString().slice(0, 10)} /></Field>
+                    <Field label="Payment date"><input className={control} name="date" type="date" required defaultValue={new Date().toISOString().slice(0, 10)} /></Field>
                     <Field label="Deposit"><input className={control} name="deposit" type="number" min="0" step="0.01" required defaultValue={preview.total} /></Field>
                     <Field label="Payment method">
                       <select className={control} name="method" defaultValue="cash">

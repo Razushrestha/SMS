@@ -145,6 +145,13 @@ try {
     password: "rama1",
     code: "EMP-0002",
   });
+  await ensureEmployee({
+    name: "Binod Rai",
+    role: "teacher",
+    phone: "9810000102",
+    username: "binod1",
+    password: "binod1",
+  });
 
   async function ensureClass(name) {
     const found = await client.query("select id from classes where tenant_id = $1 and name = $2 limit 1", [tenantId, name]);
@@ -181,6 +188,7 @@ try {
   await ensureStudent("001", "Asha Student", STUDENT_USER, "asha1");
   await ensureStudent("002", "ronisha", "ronisha1", "ronisha1");
   await ensureStudent("003", "ram shrestha", "ram1", "ram1");
+  await ensureStudent("004", "akriti", "akriti1", "akriti1");
 
   await client.query("commit");
   console.log(
