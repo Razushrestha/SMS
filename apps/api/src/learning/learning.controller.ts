@@ -367,4 +367,179 @@ export class LearningController {
   deleteCertificate(@CurrentUser() user: AuthUser, @Param("id") id: string) {
     return this.learning.deleteCertificate(user.tenantId, id);
   }
+
+  @Get("course-categories")
+  courseCategories(@CurrentUser() user: AuthUser) {
+    return this.learning.listCourseCategories(user.tenantId);
+  }
+
+  @Post("course-categories")
+  addCourseCategory(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.learning.createCourseCategory(user.tenantId, body);
+  }
+
+  @Patch("course-categories/:id/status")
+  publishCourseCategory(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: Record<string, unknown>) {
+    return this.learning.setCourseCategoryStatus(user.tenantId, id, String(body.status ?? "active"));
+  }
+
+  @Patch("course-categories/:id")
+  updateCourseCategory(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: Record<string, unknown>) {
+    return this.learning.updateCourseCategory(user.tenantId, id, body);
+  }
+
+  @Delete("course-categories/:id")
+  removeCourseCategory(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.learning.deleteCourseCategory(user.tenantId, id);
+  }
+
+  @Get("course-levels")
+  courseLevels(@CurrentUser() user: AuthUser) {
+    return this.learning.listCourseLevels(user.tenantId);
+  }
+
+  @Post("course-levels")
+  addCourseLevel(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.learning.createCourseLevel(user.tenantId, body);
+  }
+
+  @Patch("course-levels/:id/status")
+  publishCourseLevel(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: Record<string, unknown>) {
+    return this.learning.setCourseLevelStatus(user.tenantId, id, String(body.status ?? "active"));
+  }
+
+  @Patch("course-levels/:id")
+  updateCourseLevel(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: Record<string, unknown>) {
+    return this.learning.updateCourseLevel(user.tenantId, id, body);
+  }
+
+  @Delete("course-levels/:id")
+  removeCourseLevel(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.learning.deleteCourseLevel(user.tenantId, id);
+  }
+
+  @Get("vimeo-settings")
+  vimeoSettings(@CurrentUser() user: AuthUser) {
+    return this.learning.getVimeoSettings(user.tenantId);
+  }
+
+  @Patch("vimeo-settings")
+  saveVimeoSettings(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.learning.saveVimeoSettings(user.tenantId, body);
+  }
+
+  @Get("lms-settings")
+  lmsSettings(@CurrentUser() user: AuthUser) {
+    return this.learning.getLmsSettings(user.tenantId);
+  }
+
+  @Patch("lms-settings")
+  saveLmsSettings(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.learning.saveLmsSettings(user.tenantId, body);
+  }
+
+  @Get("course-subcategories")
+  courseSubcategories(@CurrentUser() user: AuthUser, @Query("categoryId") categoryId?: string) {
+    return this.learning.listCourseSubcategories(user.tenantId, categoryId);
+  }
+
+  @Post("course-subcategories")
+  addCourseSubcategory(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.learning.createCourseSubcategory(user.tenantId, body);
+  }
+
+  @Get("courses")
+  courses(@CurrentUser() user: AuthUser) {
+    return this.learning.listCourses(user.tenantId);
+  }
+
+  @Post("courses")
+  addCourse(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.learning.createCourse(user.tenantId, user, body);
+  }
+
+  @Get("courses/:id")
+  course(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.learning.getCourse(user.tenantId, id);
+  }
+
+  @Patch("courses/:id/published")
+  publishCourse(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: Record<string, unknown>) {
+    return this.learning.setCoursePublished(user.tenantId, id, body.published !== false && body.published !== "false");
+  }
+
+  @Patch("courses/:id")
+  updateCourse(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: Record<string, unknown>) {
+    return this.learning.updateCourse(user.tenantId, id, body);
+  }
+
+  @Delete("courses/:id")
+  removeCourse(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.learning.deleteCourse(user.tenantId, id);
+  }
+
+  @Get("enrolls")
+  enrolls(@CurrentUser() user: AuthUser) {
+    return this.learning.listEnrolls(user.tenantId);
+  }
+
+  @Post("enrolls")
+  addEnroll(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.learning.createEnroll(user.tenantId, body);
+  }
+
+  @Patch("enrolls/:id")
+  updateEnroll(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: Record<string, unknown>) {
+    return this.learning.updateEnroll(user.tenantId, id, body);
+  }
+
+  @Delete("enrolls/:id")
+  removeEnroll(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.learning.deleteEnroll(user.tenantId, id);
+  }
+
+  @Get("purchases")
+  purchases(@CurrentUser() user: AuthUser) {
+    return this.learning.listPurchases(user.tenantId);
+  }
+
+  @Post("purchases")
+  addPurchase(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.learning.createPurchase(user.tenantId, body);
+  }
+
+  @Patch("purchases/:id")
+  updatePurchase(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: Record<string, unknown>) {
+    return this.learning.updatePurchase(user.tenantId, id, body);
+  }
+
+  @Delete("purchases/:id")
+  removePurchase(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.learning.deletePurchase(user.tenantId, id);
+  }
+
+  @Get("fee-invoices")
+  feeInvoices(@CurrentUser() user: AuthUser) {
+    return this.learning.listFeeInvoices(user.tenantId);
+  }
+
+  @Post("fee-invoices")
+  addFeeInvoice(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.learning.createFeeInvoice(user.tenantId, body);
+  }
+
+  @Patch("fee-invoices/:id")
+  updateFeeInvoice(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: Record<string, unknown>) {
+    return this.learning.updateFeeInvoice(user.tenantId, id, body);
+  }
+
+  @Patch("fee-invoices/:id/collect")
+  collectFeeInvoice(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: Record<string, unknown>) {
+    return this.learning.collectFeeInvoice(user.tenantId, id, body);
+  }
+
+  @Delete("fee-invoices/:id")
+  removeFeeInvoice(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.learning.deleteFeeInvoice(user.tenantId, id);
+  }
 }

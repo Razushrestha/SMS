@@ -5,7 +5,7 @@ import { IdCardDesigner } from "../id-card-shared";
 
 export default function CreateIdCardPage() {
   return (
-    <section className="vb-page">
+    <section className="vb-page ic-page">
       <div className="aq-top">
         <h1>Create Id Card</h1>
         <nav className="aq-crumb">

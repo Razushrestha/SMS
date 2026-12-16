@@ -1184,7 +1184,13 @@ export class FinanceService {
     return { family: family.name, count: payments.length, payments };
   }
 
-  async listInvoices(tenantId: string) {
+  async listInvoices(
+    tenantId: string,
+    filters: { classId?: string; sectionId?: string; studentId?: string } = {},
+  ) {
+    const classId = filters.classId?.trim();
+    const sectionId = filters.sectionId?.trim();
+    const studentId = filters.studentId?.trim();
     const rows = await this.db
       .select({
         receiptNo: feeInvoices.receiptNo,
@@ -1200,7 +1206,15 @@ export class FinanceService {
       .from(feeInvoices)
       .innerJoin(students, eq(students.id, feeInvoices.studentId))
       .innerJoin(classes, eq(classes.id, students.classId))
-      .where(and(eq(feeInvoices.tenantId, tenantId), ne(feeInvoices.status, "cancelled")))
+      .where(
+        and(
+          eq(feeInvoices.tenantId, tenantId),
+          ne(feeInvoices.status, "cancelled"),
+          ...(studentId ? [eq(students.id, studentId)] : []),
+          ...(classId ? [eq(students.classId, classId)] : []),
+          ...(sectionId ? [eq(students.sectionId, sectionId)] : []),
+        ),
+      )
       .orderBy(asc(feeInvoices.feeMonth), asc(students.registrationNo));
     const result = [];
     for (const row of rows) {

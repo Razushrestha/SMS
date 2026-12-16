@@ -1,6 +1,6 @@
 import { BadRequestException, Inject, Injectable, NotFoundException } from "@nestjs/common";
-import { admissionQueries, classes, employees, officeAdminSetups, officeComplaints, officeIdCardPrints, officeIdCards, officePhoneCalls, officePostalDispatch, officePostalReceive, visitorBook, type Database } from "@nepatronix/db";
-import { and, desc, eq, gte, lte, sql } from "drizzle-orm";
+import { academicSections, admissionQueries, classSectionAssignments, classes, employees, officeAdminSetups, officeComplaints, officeContents, officeContentTypes, officeIdCardPrints, officeIdCards, officePhoneCalls, officePostalDispatch, officePostalReceive, officeSharedContents, officeVideos, visitorBook, type Database } from "@nepatronix/db";
+import { and, asc, desc, eq, gte, lte, sql } from "drizzle-orm";
 import { DB } from "../db/db.module";
 
 const STATUSES = ["open", "in_progress", "admitted", "closed"] as const;
@@ -731,6 +731,361 @@ export class OfficeService {
       .values({ tenantId, cardId: card.id, role: card.role, gridGapPx: Math.round(gap), personCount: count })
       .returning({ id: officeIdCardPrints.id });
     return { id: row.id, cardId: card.id, role: card.role, gridGapPx: Math.round(gap), personCount: count };
+  }
+
+  listContentTypes(tenantId: string) {
+    return this.db
+      .select({
+        id: officeContentTypes.id,
+        name: officeContentTypes.name,
+        description: officeContentTypes.description,
+      })
+      .from(officeContentTypes)
+      .where(eq(officeContentTypes.tenantId, tenantId))
+      .orderBy(asc(officeContentTypes.name));
+  }
+
+  async createContentType(tenantId: string, body: Record<string, unknown>) {
+    const payload = this.contentTypePayload(body);
+    await this.assertContentTypeName(tenantId, payload.name);
+    const [row] = await this.db.insert(officeContentTypes).values({ tenantId, ...payload }).returning({ id: officeContentTypes.id });
+    const rows = await this.listContentTypes(tenantId);
+    return rows.find((item) => item.id === row.id);
+  }
+
+  async updateContentType(tenantId: string, id: string, body: Record<string, unknown>) {
+    await this.requireContentType(tenantId, id);
+    const payload = this.contentTypePayload(body);
+    await this.assertContentTypeName(tenantId, payload.name, id);
+    await this.db
+      .update(officeContentTypes)
+      .set({ ...payload, updatedAt: new Date() })
+      .where(and(eq(officeContentTypes.id, id), eq(officeContentTypes.tenantId, tenantId)));
+    const rows = await this.listContentTypes(tenantId);
+    return rows.find((item) => item.id === id);
+  }
+
+  async deleteContentType(tenantId: string, id: string) {
+    await this.requireContentType(tenantId, id);
+    const [used] = await this.db
+      .select({ id: officeContents.id })
+      .from(officeContents)
+      .where(and(eq(officeContents.tenantId, tenantId), eq(officeContents.contentTypeId, id)))
+      .limit(1);
+    if (used) throw new BadRequestException("This content type is in use.");
+    await this.db.delete(officeContentTypes).where(and(eq(officeContentTypes.id, id), eq(officeContentTypes.tenantId, tenantId)));
+    return { ok: true };
+  }
+
+  listContents(tenantId: string) {
+    return this.db
+      .select({
+        id: officeContents.id,
+        contentTypeId: officeContents.contentTypeId,
+        contentTypeName: officeContentTypes.name,
+        youtubeUrl: officeContents.youtubeUrl,
+        fileName: officeContents.fileName,
+        fileSize: officeContents.fileSize,
+        uploadedByName: officeContents.uploadedByName,
+        createdAt: officeContents.createdAt,
+      })
+      .from(officeContents)
+      .innerJoin(officeContentTypes, eq(officeContentTypes.id, officeContents.contentTypeId))
+      .where(and(eq(officeContents.tenantId, tenantId), eq(officeContents.kind, "content")))
+      .orderBy(desc(officeContents.createdAt));
+  }
+
+  async createContent(tenantId: string, user: { id: string; name: string }, body: Record<string, unknown>) {
+    const payload = await this.contentPayload(tenantId, body);
+    const [row] = await this.db
+      .insert(officeContents)
+      .values({ tenantId, uploadedById: user.id, uploadedByName: user.name, ...payload })
+      .returning({ id: officeContents.id });
+    const rows = await this.listContents(tenantId);
+    return rows.find((item) => item.id === row.id);
+  }
+
+  async updateContent(tenantId: string, id: string, body: Record<string, unknown>) {
+    const current = await this.requireContent(tenantId, id);
+    const payload = await this.contentPayload(tenantId, body, current);
+    await this.db
+      .update(officeContents)
+      .set({ ...payload, updatedAt: new Date() })
+      .where(and(eq(officeContents.id, id), eq(officeContents.tenantId, tenantId)));
+    const rows = await this.listContents(tenantId);
+    return rows.find((item) => item.id === id);
+  }
+
+  async deleteContent(tenantId: string, id: string) {
+    await this.requireContent(tenantId, id);
+    await this.db.delete(officeContents).where(and(eq(officeContents.id, id), eq(officeContents.tenantId, tenantId)));
+    return { ok: true };
+  }
+
+  async contentFile(tenantId: string, id: string) {
+    const row = await this.requireContent(tenantId, id);
+    if (!row.fileData) throw new NotFoundException("This item has no file");
+    return { name: row.fileName, data: row.fileData };
+  }
+
+  listSharedContents(tenantId: string) {
+    return this.db
+      .select({
+        id: officeSharedContents.id,
+        contentId: officeSharedContents.contentId,
+        title: officeSharedContents.title,
+        classId: officeSharedContents.classId,
+        className: classes.name,
+        sectionId: officeSharedContents.sectionId,
+        sectionName: academicSections.name,
+        shareDate: officeSharedContents.shareDate,
+        validUpto: officeSharedContents.validUpto,
+        description: officeSharedContents.description,
+        sharedByName: officeSharedContents.sharedByName,
+      })
+      .from(officeSharedContents)
+      .innerJoin(classes, eq(classes.id, officeSharedContents.classId))
+      .innerJoin(academicSections, eq(academicSections.id, officeSharedContents.sectionId))
+      .where(eq(officeSharedContents.tenantId, tenantId))
+      .orderBy(desc(officeSharedContents.shareDate), desc(officeSharedContents.createdAt));
+  }
+
+  async createSharedContent(tenantId: string, user: { id: string; name: string }, body: Record<string, unknown>) {
+    const payload = await this.sharedContentPayload(tenantId, body);
+    const [row] = await this.db
+      .insert(officeSharedContents)
+      .values({ tenantId, sharedById: user.id, sharedByName: user.name, ...payload })
+      .returning({ id: officeSharedContents.id });
+    const rows = await this.listSharedContents(tenantId);
+    return rows.find((item) => item.id === row.id);
+  }
+
+  async updateSharedContent(tenantId: string, id: string, body: Record<string, unknown>) {
+    await this.requireSharedContent(tenantId, id);
+    const payload = await this.sharedContentPayload(tenantId, body);
+    await this.db
+      .update(officeSharedContents)
+      .set({ ...payload, updatedAt: new Date() })
+      .where(and(eq(officeSharedContents.id, id), eq(officeSharedContents.tenantId, tenantId)));
+    const rows = await this.listSharedContents(tenantId);
+    return rows.find((item) => item.id === id);
+  }
+
+  async deleteSharedContent(tenantId: string, id: string) {
+    await this.requireSharedContent(tenantId, id);
+    await this.db.delete(officeSharedContents).where(and(eq(officeSharedContents.id, id), eq(officeSharedContents.tenantId, tenantId)));
+    return { ok: true };
+  }
+
+  listVideos(tenantId: string) {
+    return this.db
+      .select({
+        id: officeVideos.id,
+        classId: officeVideos.classId,
+        className: classes.name,
+        sectionId: officeVideos.sectionId,
+        sectionName: academicSections.name,
+        title: officeVideos.title,
+        videoLink: officeVideos.videoLink,
+        description: officeVideos.description,
+        uploadedByName: officeVideos.uploadedByName,
+        createdAt: officeVideos.createdAt,
+      })
+      .from(officeVideos)
+      .innerJoin(classes, eq(classes.id, officeVideos.classId))
+      .innerJoin(academicSections, eq(academicSections.id, officeVideos.sectionId))
+      .where(eq(officeVideos.tenantId, tenantId))
+      .orderBy(desc(officeVideos.createdAt));
+  }
+
+  async createVideo(tenantId: string, user: { id: string; name: string }, body: Record<string, unknown>) {
+    const payload = await this.videoPayload(tenantId, body);
+    const [row] = await this.db
+      .insert(officeVideos)
+      .values({ tenantId, uploadedById: user.id, uploadedByName: user.name, ...payload })
+      .returning({ id: officeVideos.id });
+    const rows = await this.listVideos(tenantId);
+    return rows.find((item) => item.id === row.id);
+  }
+
+  async updateVideo(tenantId: string, id: string, body: Record<string, unknown>) {
+    await this.requireVideo(tenantId, id);
+    const payload = await this.videoPayload(tenantId, body);
+    await this.db
+      .update(officeVideos)
+      .set({ ...payload, updatedAt: new Date() })
+      .where(and(eq(officeVideos.id, id), eq(officeVideos.tenantId, tenantId)));
+    const rows = await this.listVideos(tenantId);
+    return rows.find((item) => item.id === id);
+  }
+
+  async deleteVideo(tenantId: string, id: string) {
+    await this.requireVideo(tenantId, id);
+    await this.db.delete(officeVideos).where(and(eq(officeVideos.id, id), eq(officeVideos.tenantId, tenantId)));
+    return { ok: true };
+  }
+
+  private contentTypePayload(body: Record<string, unknown>) {
+    return { name: required(body.name, "Name"), description: optional(body.description) };
+  }
+
+  private async requireContentType(tenantId: string, id: string) {
+    const [row] = await this.db
+      .select({ id: officeContentTypes.id })
+      .from(officeContentTypes)
+      .where(and(eq(officeContentTypes.id, id), eq(officeContentTypes.tenantId, tenantId)))
+      .limit(1);
+    if (!row) throw new NotFoundException("Content type not found");
+  }
+
+  private async assertContentTypeName(tenantId: string, name: string, exceptId?: string) {
+    const rows = await this.listContentTypes(tenantId);
+    if (rows.some((row) => row.name.toLowerCase() === name.toLowerCase() && row.id !== exceptId)) {
+      throw new BadRequestException("A content type with this name already exists.");
+    }
+  }
+
+  private async contentPayload(
+    tenantId: string,
+    body: Record<string, unknown>,
+    current?: { youtubeUrl: string | null; fileName: string | null; fileData: string | null; fileSize: number | null; contentTypeId: string },
+  ) {
+    const contentTypeId = required(body.contentTypeId, "Content Type");
+    await this.requireContentType(tenantId, contentTypeId);
+    const youtubeUrl = this.youtubeUrl(optional(body.youtubeUrl));
+    const keepFile = Boolean(current) && body.fileData === undefined && body.fileName === undefined;
+    const file = keepFile
+      ? { fileName: current?.fileName ?? null, fileData: current?.fileData ?? null, fileSize: current?.fileSize ?? null }
+      : this.downloadFileFrom(body, false);
+    if (!file.fileData && !youtubeUrl) {
+      throw new BadRequestException("Add a YouTube link or upload a file.");
+    }
+    return { kind: "content" as const, contentTypeId, youtubeUrl, ...file };
+  }
+
+  private youtubeUrl(value: string | null) {
+    if (!value) return null;
+    try {
+      const url = new URL(value);
+      const host = url.hostname.replace(/^www\./, "");
+      if (host !== "youtube.com" && host !== "youtu.be" && host !== "m.youtube.com") {
+        throw new BadRequestException("Enter a valid YouTube link.");
+      }
+    } catch (err) {
+      if (err instanceof BadRequestException) throw err;
+      throw new BadRequestException("Enter a valid YouTube link.");
+    }
+    return value;
+  }
+
+  private downloadFileFrom(body: Record<string, unknown>, requiredFile: boolean) {
+    const name = optional(body.fileName);
+    const data = optional(body.fileData);
+    if (!data) {
+      if (requiredFile) throw new BadRequestException("A file is required");
+      return { fileName: null as string | null, fileData: null as string | null, fileSize: null as number | null };
+    }
+    const match = /^data:([^;]+);base64,([A-Za-z0-9+/=]+)$/.exec(data);
+    if (!match) throw new BadRequestException("The file could not be read.");
+    const mime = match[1] ?? "";
+    const payload = match[2] ?? "";
+    const allowed =
+      /^(image\/jpeg|image\/png|application\/pdf|application\/msword|application\/vnd\.openxmlformats-officedocument\.wordprocessingml\.document|application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet|application\/vnd\.ms-excel|application\/zip|application\/x-zip-compressed|application\/x-rar-compressed|application\/vnd\.rar|text\/plain|application\/octet-stream)$/.test(
+        mime,
+      ) || /\.(jpe?g|png|pdf|docx?|xlsx?|txt|zip|rar)$/i.test(name ?? "");
+    if (!allowed) throw new BadRequestException("jpg, png, jpeg, pdf, doc, docx, txt, xlsx, rar, zip are allowed for upload");
+    if (data.length > 2_800_000) throw new BadRequestException("File is too large.");
+    const size = Number(body.fileSize);
+    return {
+      fileName: name ?? "file",
+      fileData: data,
+      fileSize: Number.isFinite(size) && size > 0 ? Math.round(size) : Math.floor((payload.length * 3) / 4),
+    };
+  }
+
+  private async requireContent(tenantId: string, id: string) {
+    const [row] = await this.db
+      .select()
+      .from(officeContents)
+      .where(and(eq(officeContents.id, id), eq(officeContents.tenantId, tenantId)))
+      .limit(1);
+    if (!row) throw new NotFoundException("Content not found");
+    return row;
+  }
+
+  private async sharedContentPayload(tenantId: string, body: Record<string, unknown>) {
+    const title = required(body.title, "Title");
+    const { classId, sectionId } = await this.requireClassSection(tenantId, body.classId, body.sectionId);
+    const shareDate = dateValue(body.shareDate, "Share Date");
+    const validUpto = dateValue(body.validUpto, "Valid Upto");
+    if (validUpto < shareDate) throw new BadRequestException("Valid upto cannot be before the share date.");
+    const contentId = optional(body.contentId);
+    if (contentId) await this.requireContent(tenantId, contentId);
+    return { title, classId, sectionId, shareDate, validUpto, description: optional(body.description), contentId };
+  }
+
+  private async requireSharedContent(tenantId: string, id: string) {
+    const [row] = await this.db
+      .select({ id: officeSharedContents.id })
+      .from(officeSharedContents)
+      .where(and(eq(officeSharedContents.id, id), eq(officeSharedContents.tenantId, tenantId)))
+      .limit(1);
+    if (!row) throw new NotFoundException("Shared content not found");
+  }
+
+  private async videoPayload(tenantId: string, body: Record<string, unknown>) {
+    const title = required(body.title, "Title");
+    const { classId, sectionId } = await this.requireClassSection(tenantId, body.classId, body.sectionId);
+    return {
+      title,
+      classId,
+      sectionId,
+      videoLink: this.httpUrl(required(body.videoLink, "Video Link"), "Video Link"),
+      description: optional(body.description),
+    };
+  }
+
+  private async requireVideo(tenantId: string, id: string) {
+    const [row] = await this.db
+      .select({ id: officeVideos.id })
+      .from(officeVideos)
+      .where(and(eq(officeVideos.id, id), eq(officeVideos.tenantId, tenantId)))
+      .limit(1);
+    if (!row) throw new NotFoundException("Video not found");
+  }
+
+  private async requireClassSection(tenantId: string, classValue: unknown, sectionValue: unknown) {
+    const classId = required(classValue, "Class");
+    const sectionId = required(sectionValue, "Section");
+    const [room] = await this.db
+      .select({ id: classes.id })
+      .from(classes)
+      .where(and(eq(classes.id, classId), eq(classes.tenantId, tenantId)))
+      .limit(1);
+    if (!room) throw new BadRequestException("Class was not found.");
+    const [link] = await this.db
+      .select({ id: classSectionAssignments.id })
+      .from(classSectionAssignments)
+      .where(
+        and(
+          eq(classSectionAssignments.tenantId, tenantId),
+          eq(classSectionAssignments.classId, classId),
+          eq(classSectionAssignments.sectionId, sectionId),
+        ),
+      )
+      .limit(1);
+    if (!link) throw new BadRequestException("Section was not found for that class.");
+    return { classId, sectionId };
+  }
+
+  private httpUrl(value: string, label: string) {
+    try {
+      const url = new URL(value);
+      if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("bad");
+      return value;
+    } catch {
+      throw new BadRequestException(`Enter a valid ${label.toLowerCase()}.`);
+    }
   }
 
   private async assertSetupValue(tenantId: string, type: string, value: string) {

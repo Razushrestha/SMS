@@ -107,24 +107,24 @@ export default function GenerateIdCardPage() {
   }
 
   return (
-    <section className="vb-page">
-      <div className="aq-top">
-        <h1>Generate ID Card</h1>
+    <section className="vb-page gid-page">
+      <div className="aq-top print:hidden">
+        <h1>Generate id Card</h1>
         <nav className="aq-crumb">
           <Link href="/admin">Dashboard</Link>
           <span>|</span>
-          <span>Admin Section</span>
+          <span>Bulk Print</span>
           <span>|</span>
-          <strong>Generate ID Card</strong>
+          <strong>Generate id Card</strong>
         </nav>
       </div>
-      {error ? <p className="esk-login-error">{error}</p> : null}
-      <form className="aq-card gc-card" onSubmit={onSearch}>
+      {error ? <p className="esk-login-error print:hidden">{error}</p> : null}
+      <form className="aq-card gc-card os-card gid-card print:hidden" onSubmit={onSearch}>
         <h2>Select Criteria</h2>
         <div className="gc-grid">
           <label>
             <span className="vb-label">
-              Role <i>*</i>
+              Select Role <i>*</i>
             </span>
             <select
               className={control}
@@ -146,7 +146,7 @@ export default function GenerateIdCardPage() {
           </label>
           <label>
             <span className="vb-label">
-              ID Card <i>*</i>
+              Select ID Card <i>*</i>
             </span>
             <select className={control} value={cardId} onChange={(event) => setCardId(event.target.value)} required>
               <option value="">Select Id Card *</option>
@@ -159,7 +159,7 @@ export default function GenerateIdCardPage() {
           </label>
           <label>
             <span className="vb-label">
-              Grid gap (px) <i>*</i>
+              Grid Gap (px) <i>*</i>
             </span>
             <input className={control} value={gap} onChange={(event) => setGap(event.target.value)} required />
           </label>
@@ -167,10 +167,13 @@ export default function GenerateIdCardPage() {
         <button className="esk-btn-primary gc-search" type="submit">
           <i className="fa-solid fa-magnifying-glass" /> Search
         </button>
+        <Link className="os-fab" href="/admin" title="Dashboard">
+          <i className="fa-solid fa-house" />
+        </Link>
       </form>
 
       {searched && template ? (
-        <div className="aq-card gc-results">
+        <div className="aq-card gc-results gid-results">
           <div className="gc-print-bar print:hidden">
             <h2>
               {people.length} ID card{people.length === 1 ? "" : "s"}
@@ -180,7 +183,7 @@ export default function GenerateIdCardPage() {
             </button>
           </div>
           {people.length === 0 ? (
-            <p className="esk-muted">No Data Available in Table</p>
+            <p className="sm-empty-msg">No Data Available In Table</p>
           ) : (
             <div className="gid-sheet" style={{ gap: `${Number(gap) || 0}px` }}>
               {people.map((person, index) => (

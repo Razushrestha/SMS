@@ -164,8 +164,13 @@ export class FinanceController {
   }
 
   @Get("fees/invoices")
-  invoices(@CurrentUser() user: AuthUser) {
-    return this.finance.listInvoices(user.tenantId);
+  invoices(
+    @CurrentUser() user: AuthUser,
+    @Query("classId") classId?: string,
+    @Query("sectionId") sectionId?: string,
+    @Query("studentId") studentId?: string,
+  ) {
+    return this.finance.listInvoices(user.tenantId, { classId, sectionId, studentId });
   }
 
   @Get("fees/family")

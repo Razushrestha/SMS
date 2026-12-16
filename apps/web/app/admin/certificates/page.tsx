@@ -22,14 +22,61 @@ type Print = {
   className?: string;
 };
 
+function CertificatePreview({
+  printed,
+  institute,
+}: {
+  printed: Print;
+  institute: Institute | null;
+}) {
+  return (
+    <article className="esk-certificate">
+      <div className="esk-certificate-brand">
+        {institute?.logoUrl ? <img alt="" src={institute.logoUrl} /> : <i className="fa-light fa-building-columns text-3xl text-[var(--esk-purple)]" />}
+        <h2>{institute?.name ?? "School"}</h2>
+        <p>
+          {institute?.address}
+          {institute?.phone ? ` · ${institute.phone}` : ""}
+        </p>
+      </div>
+      <h1 className="esk-certificate-title">{printed.template || "Certificate"}</h1>
+      <div className="esk-certificate-body">
+        <p>{printed.text}</p>
+      </div>
+      <div className="esk-certificate-meta">
+        <div>
+          <span>Recipient</span>
+          <strong>{printed.name}</strong>
+        </div>
+        <div>
+          <span>Date</span>
+          <strong>{printed.date}</strong>
+        </div>
+        {printed.admissionNumber ? (
+          <div>
+            <span>Admission No</span>
+            <strong>{printed.admissionNumber}</strong>
+          </div>
+        ) : null}
+        {printed.className ? (
+          <div>
+            <span>Class</span>
+            <strong>{printed.className}</strong>
+          </div>
+        ) : null}
+      </div>
+    </article>
+  );
+}
+
 export default function GenerateCertificatePage() {
   const [classes, setClasses] = useState<ClassRow[]>([]);
   const [students, setStudents] = useState<Student[]>([]);
   const [templates, setTemplates] = useState<Template[]>([]);
   const [institute, setInstitute] = useState<Institute | null>(null);
   const [classId, setClassId] = useState("");
-  const [section, setSection] = useState("");
   const [templateId, setTemplateId] = useState("");
+  const [gap, setGap] = useState("");
   const [searched, setSearched] = useState(false);
   const [printed, setPrinted] = useState<Print | null>(null);
   const [issued, setIssued] = useState<Issued[]>([]);
@@ -55,8 +102,9 @@ export default function GenerateCertificatePage() {
   }, []);
 
   const template = templates.find((item) => item.id === templateId);
+  const gapPx = Number(gap);
   const results = useMemo(
-    () => (searched && classId ? students.filter((student) => student.classId === classId) : []),
+    () => (searched ? (classId ? students.filter((student) => student.classId === classId) : students) : []),
     [searched, classId, students],
   );
 
@@ -64,10 +112,18 @@ export default function GenerateCertificatePage() {
     event.preventDefault();
     setError("");
     setPrinted(null);
-    if (!classId || !templateId) {
-      setError("Class and certificate are required.");
+    if (!templateId) {
+      setError("Certificate is required.");
       setSearched(false);
       return;
+    }
+    if (gap.trim()) {
+      const n = Number(gap);
+      if (!Number.isFinite(n) || n < 0) {
+        setError("Grid gap must be a number in pixels.");
+        setSearched(false);
+        return;
+      }
     }
     setSearched(true);
   }
@@ -99,38 +155,32 @@ export default function GenerateCertificatePage() {
   }
 
   return (
-    <section className="vb-page">
-      <div className="aq-top">
-        <h1>Generate Certificate</h1>
+    <section className="vb-page gid-page cert-page">
+      <div className="aq-top print:hidden">
+        <h1>Certificate</h1>
         <nav className="aq-crumb">
           <Link href="/admin">Dashboard</Link>
           <span>|</span>
-          <span>Admin Section</span>
+          <span>Bulk Print</span>
           <span>|</span>
-          <strong>Generate Certificate</strong>
+          <strong>Certificate</strong>
         </nav>
       </div>
-      {error ? <p className="esk-login-error">{error}</p> : null}
-      <form className="aq-card gc-card" onSubmit={onSearch}>
+      {error ? <p className="esk-login-error print:hidden">{error}</p> : null}
+      <form className="aq-card gc-card os-card gid-card print:hidden" onSubmit={onSearch}>
         <h2>Select Criteria</h2>
         <div className="gc-grid">
           <label>
-            <span className="vb-label">
-              Class <i>*</i>
-            </span>
-            <select className={control} value={classId} onChange={(event) => setClassId(event.target.value)} required>
-              <option value="">Select Class*</option>
-              {classes.map((row) => (
-                <option key={row.id} value={row.id}>
-                  {row.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            <span className="vb-label">Section</span>
-            <select className={control} value={section} onChange={(event) => setSection(event.target.value)}>
-              <option value="">Select Section</option>
+            <span className="vb-label">Select Class</span>
+            <select
+              className={control}
+              value={classId}
+              onChange={(event) => {
+                setClassId(event.target.value);
+                setSearched(false);
+              }}
+            >
+              <option value="">Select</option>
               {classes.map((row) => (
                 <option key={row.id} value={row.id}>
                   {row.name}
@@ -151,15 +201,29 @@ export default function GenerateCertificatePage() {
               ))}
             </select>
           </label>
+          <label>
+            <span className="vb-label">Grid Gap (px)</span>
+            <input className={control} value={gap} onChange={(event) => setGap(event.target.value)} />
+          </label>
         </div>
         <button className="esk-btn-primary gc-search" type="submit">
           <i className="fa-solid fa-magnifying-glass" /> Search
         </button>
+        <Link className="os-fab" href="/admin" title="Dashboard">
+          <i className="fa-solid fa-house" />
+        </Link>
       </form>
 
       {searched ? (
-        <div className="vb-list aq-card gc-results">
-          <h2>Student List</h2>
+        <div className="vb-list aq-card gc-results gid-results print:hidden">
+          <div className="gc-print-bar">
+            <h2>Student List</h2>
+            {printed ? (
+              <button className="esk-btn-primary" type="button" onClick={() => window.print()}>
+                <i className="fa-light fa-print" /> Print
+              </button>
+            ) : null}
+          </div>
           <div className="esk-table-scroll">
             <table className="esk-table aq-table vb-table">
               <thead>
@@ -175,7 +239,7 @@ export default function GenerateCertificatePage() {
               <tbody>
                 {results.length === 0 ? (
                   <tr>
-                    <td colSpan={6}>No Data Available in Table</td>
+                    <td colSpan={6}>&nbsp;</td>
                   </tr>
                 ) : (
                   results.map((student, index) => (
@@ -195,12 +259,13 @@ export default function GenerateCertificatePage() {
                 )}
               </tbody>
             </table>
+            {results.length === 0 ? <p className="sm-empty-msg">No Data Available In Table</p> : null}
           </div>
         </div>
       ) : null}
 
       {issued.length ? (
-        <div className="vb-list aq-card gc-results">
+        <div className="vb-list aq-card gc-results gid-results print:hidden">
           <h2>Generated List</h2>
           <div className="esk-table-scroll">
             <table className="esk-table aq-table vb-table">
@@ -234,49 +299,16 @@ export default function GenerateCertificatePage() {
       ) : null}
 
       {printed ? (
-        <div className="aq-card gc-print">
+        <div className="aq-card gc-print gid-results">
           <div className="gc-print-bar print:hidden">
             <h2>Certificate Preview</h2>
             <button className="esk-btn-primary" type="button" onClick={() => window.print()}>
               <i className="fa-light fa-print" /> Print
             </button>
           </div>
-          <article className="esk-certificate">
-            <div className="esk-certificate-brand">
-              {institute?.logoUrl ? <img alt="" src={institute.logoUrl} /> : <i className="fa-light fa-building-columns text-3xl text-[var(--esk-purple)]" />}
-              <h2>{institute?.name ?? "School"}</h2>
-              <p>
-                {institute?.address}
-                {institute?.phone ? ` · ${institute.phone}` : ""}
-              </p>
-            </div>
-            <h1 className="esk-certificate-title">{printed.template || "Certificate"}</h1>
-            <div className="esk-certificate-body">
-              <p>{printed.text}</p>
-            </div>
-            <div className="esk-certificate-meta">
-              <div>
-                <span>Recipient</span>
-                <strong>{printed.name}</strong>
-              </div>
-              <div>
-                <span>Date</span>
-                <strong>{printed.date}</strong>
-              </div>
-              {printed.admissionNumber ? (
-                <div>
-                  <span>Admission No</span>
-                  <strong>{printed.admissionNumber}</strong>
-                </div>
-              ) : null}
-              {printed.className ? (
-                <div>
-                  <span>Class</span>
-                  <strong>{printed.className}</strong>
-                </div>
-              ) : null}
-            </div>
-          </article>
+          <div className="gid-sheet" style={{ gap: `${Number.isFinite(gapPx) && gapPx > 0 ? gapPx : 0}px` }}>
+            <CertificatePreview printed={printed} institute={institute} />
+          </div>
         </div>
       ) : null}
     </section>

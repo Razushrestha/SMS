@@ -512,6 +512,111 @@
       "when": 1799700000000,
       "tag": "0072_lesson_plans",
       "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "7",
+      "when": 1799800000000,
+      "tag": "0073_fee_invoice_print",
+      "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "7",
+      "when": 1799900000000,
+      "tag": "0074_office_content_types",
+      "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1800000000000,
+      "tag": "0075_office_contents",
+      "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1800100000000,
+      "tag": "0076_office_shared_contents",
+      "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "7",
+      "when": 1800200000000,
+      "tag": "0077_office_videos",
+      "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1800300000000,
+      "tag": "0078_lms_courses",
+      "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "7",
+      "when": 1800400000000,
+      "tag": "0079_lms_course_details",
+      "breakpoints": true
+    },
+    {
+      "idx": 80,
+      "version": "7",
+      "when": 1800500000000,
+      "tag": "0080_lms_course_enrolls",
+      "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "7",
+      "when": 1800600000000,
+      "tag": "0081_lms_purchase_logs",
+      "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "7",
+      "when": 1800700000000,
+      "tag": "0082_lms_fee_invoices",
+      "breakpoints": true
+    },
+    {
+      "idx": 83,
+      "version": "7",
+      "when": 1800800000000,
+      "tag": "0083_lms_course_category_details",
+      "breakpoints": true
+    },
+    {
+      "idx": 84,
+      "version": "7",
+      "when": 1800900000000,
+      "tag": "0084_lms_course_levels",
+      "breakpoints": true
+    },
+    {
+      "idx": 85,
+      "version": "7",
+      "when": 1801000000000,
+      "tag": "0085_lms_vimeo_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 86,
+      "version": "7",
+      "when": 1801100000000,
+      "tag": "0086_lms_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "7",
+      "when": 1801200000000,
+      "tag": "0087_lms_settings_workflow",
+      "breakpoints": true
     }
   ]
 }

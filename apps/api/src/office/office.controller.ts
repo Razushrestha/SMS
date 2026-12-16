@@ -209,4 +209,89 @@ export class OfficeController {
   generateIdCards(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: Record<string, unknown>) {
     return this.office.generateIdCards(user.tenantId, id, body);
   }
+
+  @Get("content-types")
+  contentTypes(@CurrentUser() user: AuthUser) {
+    return this.office.listContentTypes(user.tenantId);
+  }
+
+  @Post("content-types")
+  addContentType(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.office.createContentType(user.tenantId, body);
+  }
+
+  @Patch("content-types/:id")
+  updateContentType(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: Record<string, unknown>) {
+    return this.office.updateContentType(user.tenantId, id, body);
+  }
+
+  @Delete("content-types/:id")
+  removeContentType(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.office.deleteContentType(user.tenantId, id);
+  }
+
+  @Get("contents")
+  contents(@CurrentUser() user: AuthUser) {
+    return this.office.listContents(user.tenantId);
+  }
+
+  @Post("contents")
+  addContent(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.office.createContent(user.tenantId, user, body);
+  }
+
+  @Get("contents/:id/file")
+  contentFile(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.office.contentFile(user.tenantId, id);
+  }
+
+  @Patch("contents/:id")
+  updateContent(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: Record<string, unknown>) {
+    return this.office.updateContent(user.tenantId, id, body);
+  }
+
+  @Delete("contents/:id")
+  removeContent(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.office.deleteContent(user.tenantId, id);
+  }
+
+  @Get("shared-contents")
+  sharedContents(@CurrentUser() user: AuthUser) {
+    return this.office.listSharedContents(user.tenantId);
+  }
+
+  @Post("shared-contents")
+  addSharedContent(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.office.createSharedContent(user.tenantId, user, body);
+  }
+
+  @Patch("shared-contents/:id")
+  updateSharedContent(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: Record<string, unknown>) {
+    return this.office.updateSharedContent(user.tenantId, id, body);
+  }
+
+  @Delete("shared-contents/:id")
+  removeSharedContent(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.office.deleteSharedContent(user.tenantId, id);
+  }
+
+  @Get("videos")
+  videos(@CurrentUser() user: AuthUser) {
+    return this.office.listVideos(user.tenantId);
+  }
+
+  @Post("videos")
+  addVideo(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.office.createVideo(user.tenantId, user, body);
+  }
+
+  @Patch("videos/:id")
+  updateVideo(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: Record<string, unknown>) {
+    return this.office.updateVideo(user.tenantId, id, body);
+  }
+
+  @Delete("videos/:id")
+  removeVideo(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.office.deleteVideo(user.tenantId, id);
+  }
 }

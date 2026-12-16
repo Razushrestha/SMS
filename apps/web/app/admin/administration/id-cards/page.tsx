@@ -90,8 +90,8 @@ export default function IdCardListPage() {
   }
 
   return (
-    <section className="vb-page">
-      <div className="aq-top">
+    <section className="vb-page ic-page">
+      <div className="aq-top print:hidden">
         <h1>ID Card</h1>
         <nav className="aq-crumb">
           <Link href="/admin">Dashboard</Link>
@@ -101,35 +101,40 @@ export default function IdCardListPage() {
           <strong>ID Card</strong>
         </nav>
       </div>
-      {error ? <p className="esk-login-error">{error}</p> : null}
-      <div className="vb-list aq-card ic-list">
-        <div className="vb-list-head">
+      {error ? <p className="esk-login-error print:hidden">{error}</p> : null}
+      <div className="vb-list aq-card ic-list sec-list sm-list">
+        <div className="sm-list-head print:hidden">
           <h2>Id Card List</h2>
+          <Link className="esk-btn-primary ic-create-btn" href="/admin/administration/id-cards/create">
+            <i className="fa-solid fa-plus" /> Create ID Card
+          </Link>
           <label className="aq-quick">
-            <i className="fa-light fa-magnifying-glass" />
-            <input value={quick} onChange={(event) => { setQuick(event.target.value); setPage(1); }} placeholder="Search" />
+            <i className="fa-solid fa-magnifying-glass" />
+            <input
+              value={quick}
+              onChange={(event) => {
+                setQuick(event.target.value);
+                setPage(1);
+              }}
+              placeholder="SEARCH"
+            />
           </label>
-          <div className="ic-list-tools">
-            <Link className="esk-btn-primary ic-create-btn" href="/admin/administration/id-cards/create">
-              <i className="fa-solid fa-plus" /> Create ID Card
-            </Link>
-            <div className="vb-exports">
-              <button type="button" title="Copy" onClick={() => exportRows("copy")}>
-                <i className="fa-light fa-copy" />
-              </button>
-              <button type="button" title="Excel" onClick={() => exportRows("excel")}>
-                <i className="fa-light fa-file-excel" />
-              </button>
-              <button type="button" title="CSV" onClick={() => exportRows("csv")}>
-                <i className="fa-light fa-file-csv" />
-              </button>
-              <button type="button" title="PDF" onClick={() => window.print()}>
-                <i className="fa-light fa-file-pdf" />
-              </button>
-              <button type="button" title="Print" onClick={() => window.print()}>
-                <i className="fa-light fa-print" />
-              </button>
-            </div>
+          <div className="vb-exports">
+            <button type="button" title="Copy" onClick={() => exportRows("copy")}>
+              <i className="fa-light fa-copy" />
+            </button>
+            <button type="button" title="Excel" onClick={() => exportRows("excel")}>
+              <i className="fa-light fa-file-excel" />
+            </button>
+            <button type="button" title="CSV" onClick={() => exportRows("csv")}>
+              <i className="fa-light fa-file-csv" />
+            </button>
+            <button type="button" title="PDF" onClick={() => window.print()}>
+              <i className="fa-light fa-file-pdf" />
+            </button>
+            <button type="button" title="Print" onClick={() => window.print()}>
+              <i className="fa-light fa-print" />
+            </button>
           </div>
         </div>
         <div className="esk-table-scroll">
@@ -139,12 +144,13 @@ export default function IdCardListPage() {
                 {COLUMNS.map((column) => (
                   <th key={column.id}>
                     {column.sort ? (
-                      <button type="button" onClick={() => toggleSort(column.sort!)}>
-                        {column.label}
-                        <i className={`fa-solid fa-sort${sortKey === column.sort ? (sortDir === "asc" ? "-up" : "-down") : ""}`} />
+                      <button className="sec-sort" type="button" onClick={() => toggleSort(column.sort!)}>
+                        <i className={`fa-solid fa-sort-${sortKey === column.sort && sortDir === "asc" ? "up" : "down"}`} /> {column.label}
                       </button>
                     ) : (
-                      column.label
+                      <span className="sec-sort">
+                        <i className="fa-solid fa-sort-down" /> {column.label}
+                      </span>
                     )}
                   </th>
                 ))}
@@ -153,7 +159,7 @@ export default function IdCardListPage() {
             <tbody>
               {visible.length === 0 ? (
                 <tr>
-                  <td colSpan={4}>No Data Available in Table</td>
+                  <td colSpan={4}>&nbsp;</td>
                 </tr>
               ) : (
                 visible.map((row, index) => (
@@ -183,8 +189,9 @@ export default function IdCardListPage() {
               )}
             </tbody>
           </table>
+          {visible.length === 0 ? <p className="sm-empty-msg">No Data Available In Table</p> : null}
         </div>
-        <div className="aq-pager">
+        <div className="aq-pager print:hidden">
           <span>
             Showing {filtered.length === 0 ? 0 : (page - 1) * PAGE_SIZE + 1} to {Math.min(page * PAGE_SIZE, filtered.length)} of {filtered.length} entries
           </span>

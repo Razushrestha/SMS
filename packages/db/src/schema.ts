@@ -679,6 +679,38 @@ export const feeStructures = pgTable(
   (table) => [index("fee_structures_tenant_class").on(table.tenantId, table.classId)],
 );
 
+export type FeeInvoicePrint = {
+  invoiceType: "invoice" | "slip";
+  showParent: boolean;
+  showCashier: boolean;
+  showOffice: boolean;
+  signatureParent: string;
+  signatureCashier: string;
+  signatureOfficer: string;
+  showSignatureParent: boolean;
+  showSignatureCashier: boolean;
+  showSignatureOfficer: boolean;
+  copyParent: string;
+  copyOffice: string;
+  copyCashier: string;
+};
+
+export const defaultFeeInvoicePrint: FeeInvoicePrint = {
+  invoiceType: "slip",
+  showParent: true,
+  showCashier: true,
+  showOffice: true,
+  signatureParent: "Parent/Student",
+  signatureCashier: "Casier",
+  signatureOfficer: "Officer",
+  showSignatureParent: true,
+  showSignatureCashier: true,
+  showSignatureOfficer: true,
+  copyParent: "Parent/Student",
+  copyOffice: "Office",
+  copyCashier: "Casier",
+};
+
 export const feeSettings = pgTable("fee_settings", {
   tenantId: uuid("tenant_id")
     .primaryKey()
@@ -691,6 +723,7 @@ export const feeSettings = pgTable("fee_settings", {
   requireDiscountApproval: boolean("require_discount_approval").notNull().default(true),
   lateFeeEnabled: boolean("late_fee_enabled").notNull().default(true),
   notifyParents: boolean("notify_parents").notNull().default(true),
+  invoicePrint: jsonb("invoice_print").$type<FeeInvoicePrint>().notNull().default(defaultFeeInvoicePrint),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -1966,6 +1999,328 @@ export const officeIdCardPrints = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index("office_id_card_prints_tenant_idx").on(table.tenantId, table.createdAt)],
+);
+
+export const officeContentTypes = pgTable(
+  "office_content_types",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    description: text("description"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("office_content_types_name").on(table.tenantId, table.name),
+    index("office_content_types_tenant_idx").on(table.tenantId, table.name),
+  ],
+);
+
+export const officeContents = pgTable(
+  "office_contents",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    contentTypeId: uuid("content_type_id")
+      .notNull()
+      .references(() => officeContentTypes.id, { onDelete: "restrict" }),
+    youtubeUrl: text("youtube_url"),
+    fileName: text("file_name"),
+    fileData: text("file_data"),
+    fileSize: integer("file_size"),
+    shareToken: uuid("share_token").notNull().defaultRandom(),
+    uploadedById: uuid("uploaded_by_id").references(() => users.id, { onDelete: "set null" }),
+    uploadedByName: text("uploaded_by_name").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("office_contents_share_token").on(table.shareToken),
+    index("office_contents_kind_idx").on(table.tenantId, table.kind, table.createdAt),
+  ],
+);
+
+export const officeSharedContents = pgTable(
+  "office_shared_contents",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    classId: uuid("class_id")
+      .notNull()
+      .references(() => classes.id, { onDelete: "restrict" }),
+    sectionId: uuid("section_id")
+      .notNull()
+      .references(() => academicSections.id, { onDelete: "restrict" }),
+    shareDate: date("share_date").notNull(),
+    validUpto: date("valid_upto").notNull(),
+    description: text("description"),
+    contentId: uuid("content_id").references(() => officeContents.id, { onDelete: "set null" }),
+    sharedById: uuid("shared_by_id").references(() => users.id, { onDelete: "set null" }),
+    sharedByName: text("shared_by_name").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("office_shared_contents_tenant_idx").on(table.tenantId, table.shareDate)],
+);
+
+export const officeVideos = pgTable(
+  "office_videos",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    classId: uuid("class_id")
+      .notNull()
+      .references(() => classes.id, { onDelete: "restrict" }),
+    sectionId: uuid("section_id")
+      .notNull()
+      .references(() => academicSections.id, { onDelete: "restrict" }),
+    title: text("title").notNull(),
+    videoLink: text("video_link").notNull(),
+    description: text("description"),
+    uploadedById: uuid("uploaded_by_id").references(() => users.id, { onDelete: "set null" }),
+    uploadedByName: text("uploaded_by_name").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("office_videos_tenant_idx").on(table.tenantId, table.createdAt)],
+);
+
+export const lmsCourseCategories = pgTable(
+  "lms_course_categories",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    description: text("description"),
+    parentId: uuid("parent_id"),
+    position: integer("position").notNull().default(0),
+    status: text("status").notNull().default("active"),
+    icon: text("icon"),
+    thumbnail: text("thumbnail"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [uniqueIndex("lms_course_categories_name").on(table.tenantId, table.name)],
+);
+
+export const lmsCourseLevels = pgTable(
+  "lms_course_levels",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    status: text("status").notNull().default("active"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [uniqueIndex("lms_course_levels_name").on(table.tenantId, table.name)],
+);
+
+export const lmsVimeoSettings = pgTable("lms_vimeo_settings", {
+  tenantId: uuid("tenant_id")
+    .primaryKey()
+    .references(() => tenants.id, { onDelete: "cascade" }),
+  sameApiForAll: boolean("same_api_for_all").notNull().default(true),
+  clientId: text("client_id"),
+  clientSecret: text("client_secret"),
+  accessToken: text("access_token"),
+  uploadType: text("upload_type").notNull().default("direct"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const lmsSettings = pgTable("lms_settings", {
+  tenantId: uuid("tenant_id")
+    .primaryKey()
+    .references(() => tenants.id, { onDelete: "cascade" }),
+  adminCommission: numeric("admin_commission", { precision: 6, scale: 2 }).notNull().default("30"),
+  teacherCommission: numeric("teacher_commission", { precision: 6, scale: 2 }).notNull().default("70"),
+  showReview: boolean("show_review").notNull().default(false),
+  showInstructorReview: boolean("show_instructor_review").notNull().default(true),
+  showQa: boolean("show_qa").notNull().default(true),
+  lmsCheckout: boolean("lms_checkout").notNull().default(true),
+  payLater: boolean("pay_later").notNull().default(false),
+  payLaterDueDay: integer("pay_later_due_day").notNull().default(10),
+  payLaterMessage: text("pay_later_message").notNull().default("Hello Your Payment Will Be Adds Into Fees"),
+  hosts: jsonb("hosts").$type<string[]>().notNull().default([
+    "self",
+    "youtube",
+    "url",
+    "vimeo",
+    "iframe",
+    "image",
+    "pdf",
+    "word",
+    "excel",
+    "powerpoint",
+    "text",
+    "zip",
+  ]),
+  showInstructorEnrolled: boolean("show_instructor_enrolled").notNull().default(true),
+  autoApproveCourse: boolean("auto_approve_course").notNull().default(false),
+  showInstructorCourses: boolean("show_instructor_courses").notNull().default(true),
+  lessonCompleteManually: boolean("lesson_complete_manually").notNull().default(false),
+  videoSeekBar: boolean("video_seek_bar").notNull().default(false),
+  youtubeDefaultPlayer: boolean("youtube_default_player").notNull().default(false),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const lmsCourseSubcategories = pgTable(
+  "lms_course_subcategories",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    categoryId: uuid("category_id")
+      .notNull()
+      .references(() => lmsCourseCategories.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [uniqueIndex("lms_course_subcategories_name").on(table.categoryId, table.name)],
+);
+
+export const lmsCourses = pgTable(
+  "lms_courses",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    categoryId: uuid("category_id")
+      .notNull()
+      .references(() => lmsCourseCategories.id, { onDelete: "restrict" }),
+    subcategoryId: uuid("subcategory_id").references(() => lmsCourseSubcategories.id, { onDelete: "set null" }),
+    classId: uuid("class_id").references(() => classes.id, { onDelete: "set null" }),
+    sectionId: uuid("section_id").references(() => academicSections.id, { onDelete: "set null" }),
+    subjectId: uuid("subject_id").references(() => subjects.id, { onDelete: "set null" }),
+    dripContent: boolean("drip_content").notNull().default(false),
+    assistantTeacherId: uuid("assistant_teacher_id").references(() => employees.id, { onDelete: "set null" }),
+    prerequisites: text("prerequisites"),
+    overview: text("overview"),
+    description: text("description"),
+    modeOfDelivery: text("mode_of_delivery").notNull().default("online"),
+    level: text("level"),
+    completeSequence: boolean("complete_sequence").notNull().default(false),
+    viewScope: text("view_scope").notNull().default("public"),
+    durationMinutes: integer("duration_minutes"),
+    certificateTemplateId: uuid("certificate_template_id").references(() => certificateTemplates.id, { onDelete: "set null" }),
+    previewImage: text("preview_image"),
+    isFree: boolean("is_free").notNull().default(false),
+    price: numeric("price", { precision: 12, scale: 2 }).notNull().default("0"),
+    discountPrice: numeric("discount_price", { precision: 12, scale: 2 }),
+    relatedCourseId: uuid("related_course_id"),
+    metaKeywords: text("meta_keywords"),
+    metaDescription: text("meta_description"),
+    published: boolean("published").notNull().default(true),
+    chapterCount: integer("chapter_count").notNull().default(0),
+    lessonCount: integer("lesson_count").notNull().default(0),
+    instructorId: uuid("instructor_id").references(() => employees.id, { onDelete: "set null" }),
+    createdById: uuid("created_by_id").references(() => users.id, { onDelete: "set null" }),
+    createdByName: text("created_by_name").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("lms_courses_tenant_idx").on(table.tenantId, table.createdAt)],
+);
+
+export const lmsCourseEnrolls = pgTable(
+  "lms_course_enrolls",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    courseId: uuid("course_id")
+      .notNull()
+      .references(() => lmsCourses.id, { onDelete: "cascade" }),
+    studentId: uuid("student_id")
+      .notNull()
+      .references(() => students.id, { onDelete: "cascade" }),
+    instructorId: uuid("instructor_id").references(() => employees.id, { onDelete: "set null" }),
+    classId: uuid("class_id").references(() => classes.id, { onDelete: "set null" }),
+    sectionId: uuid("section_id").references(() => academicSections.id, { onDelete: "set null" }),
+    paidAmount: numeric("paid_amount", { precision: 12, scale: 2 }).notNull().default("0"),
+    details: text("details"),
+    paymentMethod: text("payment_method").notNull().default("cash"),
+    purchaseDate: timestamp("purchase_date", { withTimezone: true }).notNull().defaultNow(),
+    isFree: boolean("is_free").notNull().default(false),
+    status: text("status").notNull().default("approved"),
+    dueDate: timestamp("due_date", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("lms_course_enrolls_student").on(table.tenantId, table.courseId, table.studentId),
+    index("lms_course_enrolls_tenant_idx").on(table.tenantId, table.purchaseDate),
+  ],
+);
+
+export const lmsPurchaseLogs = pgTable(
+  "lms_purchase_logs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    enrollId: uuid("enroll_id").references(() => lmsCourseEnrolls.id, { onDelete: "cascade" }),
+    studentId: uuid("student_id")
+      .notNull()
+      .references(() => students.id, { onDelete: "cascade" }),
+    classId: uuid("class_id").references(() => classes.id, { onDelete: "set null" }),
+    sectionId: uuid("section_id").references(() => academicSections.id, { onDelete: "set null" }),
+    paymentDate: timestamp("payment_date", { withTimezone: true }).notNull().defaultNow(),
+    amount: numeric("amount", { precision: 12, scale: 2 }).notNull().default("0"),
+    note: text("note"),
+    fileName: text("file_name"),
+    fileData: text("file_data"),
+    status: text("status").notNull().default("paid"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("lms_purchase_logs_tenant_idx").on(table.tenantId, table.paymentDate)],
+);
+
+export const lmsFeeInvoices = pgTable(
+  "lms_fee_invoices",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    enrollId: uuid("enroll_id").references(() => lmsCourseEnrolls.id, { onDelete: "set null" }),
+    studentId: uuid("student_id")
+      .notNull()
+      .references(() => students.id, { onDelete: "cascade" }),
+    courseId: uuid("course_id").references(() => lmsCourses.id, { onDelete: "set null" }),
+    amount: numeric("amount", { precision: 12, scale: 2 }).notNull().default("0"),
+    waiver: numeric("waiver", { precision: 12, scale: 2 }).notNull().default("0"),
+    fine: numeric("fine", { precision: 12, scale: 2 }).notNull().default("0"),
+    paid: numeric("paid", { precision: 12, scale: 2 }).notNull().default("0"),
+    adminShare: numeric("admin_share", { precision: 12, scale: 2 }).notNull().default("0"),
+    teacherShare: numeric("teacher_share", { precision: 12, scale: 2 }).notNull().default("0"),
+    status: text("status").notNull().default("unpaid"),
+    invoiceDate: timestamp("invoice_date", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("lms_fee_invoices_tenant_idx").on(table.tenantId, table.invoiceDate)],
 );
 
 export const studentPromoteSettings = pgTable("student_promote_settings", {

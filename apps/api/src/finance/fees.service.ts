@@ -14,6 +14,8 @@ import {
   feeSettings,
   feeStructures,
   institutes,
+  defaultFeeInvoicePrint,
+  type FeeInvoicePrint,
   statementEntries,
   students,
   type Database,
@@ -351,7 +353,35 @@ export class FeesService {
   }
 
   async settings(tenantId: string) {
-    return this.ensureSettings(tenantId);
+    const row = await this.ensureSettings(tenantId);
+    return {
+      tenantId: row.tenantId,
+      invoicePrefix: row.invoicePrefix,
+      receiptPrefix: row.receiptPrefix,
+      refundPrefix: row.refundPrefix,
+      graceDays: row.graceDays,
+      allowPartial: row.allowPartial,
+      requireDiscountApproval: row.requireDiscountApproval,
+      lateFeeEnabled: row.lateFeeEnabled,
+      notifyParents: row.notifyParents,
+      updatedAt: row.updatedAt,
+    };
+  }
+
+  async invoicePrint(tenantId: string) {
+    const row = await this.ensureSettings(tenantId);
+    return this.normalizeInvoicePrint(row.invoicePrint);
+  }
+
+  async saveInvoicePrint(tenantId: string, body: Record<string, unknown>) {
+    await this.ensureSettings(tenantId);
+    const invoicePrint = this.normalizeInvoicePrint(body);
+    const [row] = await this.db
+      .update(feeSettings)
+      .set({ invoicePrint, updatedAt: new Date() })
+      .where(eq(feeSettings.tenantId, tenantId))
+      .returning({ invoicePrint: feeSettings.invoicePrint });
+    return this.normalizeInvoicePrint(row?.invoicePrint ?? invoicePrint);
   }
 
   async saveSettings(tenantId: string, body: Record<string, unknown>) {
@@ -773,6 +803,33 @@ export class FeesService {
     const allowed = ["one_time", "monthly", "quarterly", "half_yearly", "yearly"];
     const raw = typeof value === "string" ? value : "monthly";
     return allowed.includes(raw) ? raw : "monthly";
+  }
+
+  private normalizeInvoicePrint(raw: unknown): FeeInvoicePrint {
+    const body = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+    const text = (key: string, fallback: string) => {
+      const value = body[key];
+      return typeof value === "string" && value.trim() ? value.trim() : fallback;
+    };
+    const flag = (key: string, fallback: boolean) => {
+      const value = body[key];
+      return typeof value === "boolean" ? value : fallback;
+    };
+    return {
+      invoiceType: body.invoiceType === "invoice" ? "invoice" : "slip",
+      showParent: flag("showParent", defaultFeeInvoicePrint.showParent),
+      showCashier: flag("showCashier", defaultFeeInvoicePrint.showCashier),
+      showOffice: flag("showOffice", defaultFeeInvoicePrint.showOffice),
+      signatureParent: text("signatureParent", defaultFeeInvoicePrint.signatureParent),
+      signatureCashier: text("signatureCashier", defaultFeeInvoicePrint.signatureCashier),
+      signatureOfficer: text("signatureOfficer", defaultFeeInvoicePrint.signatureOfficer),
+      showSignatureParent: flag("showSignatureParent", defaultFeeInvoicePrint.showSignatureParent),
+      showSignatureCashier: flag("showSignatureCashier", defaultFeeInvoicePrint.showSignatureCashier),
+      showSignatureOfficer: flag("showSignatureOfficer", defaultFeeInvoicePrint.showSignatureOfficer),
+      copyParent: text("copyParent", defaultFeeInvoicePrint.copyParent),
+      copyOffice: text("copyOffice", defaultFeeInvoicePrint.copyOffice),
+      copyCashier: text("copyCashier", defaultFeeInvoicePrint.copyCashier),
+    };
   }
 
   private unique(error: unknown) {

@@ -25,6 +25,7 @@ const schoolMenus = [
   "/admin/certificates",
   "/admin/messages",
   "/admin/live",
+  "/admin/lms",
   "/admin/question-paper",
   "/admin/sms",
   "/admin/timetable",
@@ -37,13 +38,13 @@ const schoolMenus = [
   "/admin/gps/drive",
 ];
 
-const learningMenus = ["/admin/homework", "/admin/exams", "/admin/tests", "/admin/report-cards", "/admin/certificates"];
+const learningMenus = ["/admin/homework", "/admin/exams", "/admin/tests", "/admin/report-cards", "/admin/certificates", "/admin/lms"];
 
 export const menusByRole: Record<string, string[]> = {
   admin: ["*"],
   platform: ["/platform"],
   principal: schoolMenus,
-  teacher: ["/admin", "/admin/assistant", "/admin/classes", "/admin/subjects", "/admin/students", "/admin/attendance", "/admin/homework", "/admin/office", "/admin/exams", "/admin/tests", "/admin/report-cards", "/admin/certificates", "/admin/messages", "/admin/live", "/admin/question-paper", "/admin/timetable", "/admin/behaviour", "/admin/settings/account"],
+  teacher: ["/admin", "/admin/assistant", "/admin/classes", "/admin/subjects", "/admin/students", "/admin/attendance", "/admin/homework", "/admin/office", "/admin/exams", "/admin/tests", "/admin/report-cards", "/admin/certificates", "/admin/messages", "/admin/live", "/admin/lms", "/admin/question-paper", "/admin/timetable", "/admin/behaviour", "/admin/settings/account"],
   accountant: ["/admin", "/admin/assistant", "/admin/students", "/admin/families", "/admin/accounts", "/admin/fees", "/admin/salary", "/admin/sms", "/admin/reports", "/admin/audit", "/admin/settings/account"],
   store_manager: ["/admin", "/admin/assistant", "/admin/students", "/admin/store", "/admin/settings/account"],
   employee: ["/admin", "/admin/assistant", "/admin/attendance", "/admin/messages", "/admin/gps/drive", "/admin/settings/account"],

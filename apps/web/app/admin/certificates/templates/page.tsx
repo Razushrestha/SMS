@@ -59,7 +59,7 @@ export default function CertificateTemplatesPage() {
   }
 
   return (
-    <section className="vb-page">
+    <section className="vb-page ic-page cert-templates">
       <div className="aq-top">
         <h1>Certificate</h1>
         <nav className="aq-crumb">
@@ -72,7 +72,7 @@ export default function CertificateTemplatesPage() {
       </div>
       {error ? <p className="esk-login-error">{error}</p> : null}
       <div className="vb-layout">
-        <form className="vb-form aq-card" onSubmit={save}>
+        <form className="vb-form aq-card ic-form" onSubmit={save}>
           <h2>{form.id ? "Edit Certificate" : "Add Certificate"}</h2>
           <label>
             <span className="vb-label">
@@ -103,22 +103,40 @@ export default function CertificateTemplatesPage() {
             <i className="fa-solid fa-check" /> {busy ? "Saving…" : "Save Certificate"}
           </button>
         </form>
-        <div className="vb-list aq-card">
-          <h2>Certificate List</h2>
+        <div className="vb-list aq-card ic-list sec-list sm-list">
+          <div className="sm-list-head">
+            <h2>Certificate List</h2>
+          </div>
           <div className="esk-table-scroll">
             <table className="esk-table aq-table vb-table">
               <thead>
                 <tr>
-                  <th>SL</th>
-                  <th>Name</th>
-                  <th>Conduct</th>
-                  <th>Action</th>
+                  <th>
+                    <span className="sec-sort">
+                      <i className="fa-solid fa-sort-down" /> SL
+                    </span>
+                  </th>
+                  <th>
+                    <span className="sec-sort">
+                      <i className="fa-solid fa-sort-down" /> Name
+                    </span>
+                  </th>
+                  <th>
+                    <span className="sec-sort">
+                      <i className="fa-solid fa-sort-down" /> Conduct
+                    </span>
+                  </th>
+                  <th>
+                    <span className="sec-sort">
+                      <i className="fa-solid fa-sort-down" /> Action
+                    </span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
                 {rows.length === 0 ? (
                   <tr>
-                    <td colSpan={4}>No Data Available in Table</td>
+                    <td colSpan={4}>&nbsp;</td>
                   </tr>
                 ) : (
                   rows.map((row, index) => (
@@ -149,6 +167,7 @@ export default function CertificateTemplatesPage() {
                 )}
               </tbody>
             </table>
+            {rows.length === 0 ? <p className="sm-empty-msg">No Data Available In Table</p> : null}
           </div>
         </div>
       </div>

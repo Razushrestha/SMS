@@ -1756,6 +1756,7 @@ export class SchoolService {
         name: students.name,
         admissionDate: students.admissionDate,
         classId: students.classId,
+        sectionId: students.sectionId,
         className: classes.name,
         discountPercent: students.discountPercent,
         discountType: students.discountType,

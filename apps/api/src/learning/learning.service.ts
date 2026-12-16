@@ -16,6 +16,15 @@ import {
   employees,
   examMarks,
   institutes,
+  lmsCourseCategories,
+  lmsCourseLevels,
+  lmsVimeoSettings,
+  lmsSettings,
+  lmsCourseSubcategories,
+  lmsCourses,
+  lmsCourseEnrolls,
+  lmsPurchaseLogs,
+  lmsFeeInvoices,
   schoolPreferences,
   exams,
   examSubjects,
@@ -32,6 +41,7 @@ import {
 } from "@nepatronix/db";
 import { randomBytes } from "crypto";
 import { and, asc, count, desc, eq, gte, inArray, isNull, lte, notInArray, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import QRCode from "qrcode";
 import type { AuthUser } from "../auth/current-user.decorator";
 import { linkedStudentIds } from "../auth/children";
@@ -39,6 +49,7 @@ import { hashPassword } from "../auth/session";
 import { affectiveTraits, psychomotorTraits } from "../campus/traits";
 import { DB } from "../db/db.module";
 import { defaultBands, gradeFor, round1, round2, type GradeBand } from "./learning.grade";
+import { commissionShares, defaultLmsSettings, parseFlag, parseHosts } from "./lms-settings";
 
 type Settings = {
   weakBelow: number;
@@ -2212,5 +2223,992 @@ export class LearningService {
       .limit(1);
     if (!row) throw new NotFoundException("Student not found.");
     return row;
+  }
+
+  listCourseCategories(tenantId: string) {
+    const parents = alias(lmsCourseCategories, "parent_categories");
+    return this.db
+      .select({
+        id: lmsCourseCategories.id,
+        name: lmsCourseCategories.name,
+        description: lmsCourseCategories.description,
+        parentId: lmsCourseCategories.parentId,
+        parentName: parents.name,
+        position: lmsCourseCategories.position,
+        status: lmsCourseCategories.status,
+        icon: lmsCourseCategories.icon,
+        thumbnail: lmsCourseCategories.thumbnail,
+      })
+      .from(lmsCourseCategories)
+      .leftJoin(parents, eq(parents.id, lmsCourseCategories.parentId))
+      .where(eq(lmsCourseCategories.tenantId, tenantId))
+      .orderBy(asc(lmsCourseCategories.position), asc(lmsCourseCategories.name));
+  }
+
+  async createCourseCategory(tenantId: string, body: Record<string, unknown>) {
+    const payload = await this.categoryPayload(tenantId, body);
+    const existing = await this.listCourseCategories(tenantId);
+    if (existing.some((row) => row.name.toLowerCase() === payload.name.toLowerCase())) {
+      throw new BadRequestException("A category with this name already exists.");
+    }
+    const [row] = await this.db.insert(lmsCourseCategories).values({ tenantId, ...payload }).returning({ id: lmsCourseCategories.id });
+    return (await this.listCourseCategories(tenantId)).find((item) => item.id === row.id);
+  }
+
+  async updateCourseCategory(tenantId: string, id: string, body: Record<string, unknown>) {
+    await this.requireCourseCategory(tenantId, id);
+    const payload = await this.categoryPayload(tenantId, body, id);
+    const existing = await this.listCourseCategories(tenantId);
+    if (existing.some((row) => row.id !== id && row.name.toLowerCase() === payload.name.toLowerCase())) {
+      throw new BadRequestException("A category with this name already exists.");
+    }
+    await this.db
+      .update(lmsCourseCategories)
+      .set({ ...payload, updatedAt: new Date() })
+      .where(and(eq(lmsCourseCategories.id, id), eq(lmsCourseCategories.tenantId, tenantId)));
+    return (await this.listCourseCategories(tenantId)).find((item) => item.id === id);
+  }
+
+  async setCourseCategoryStatus(tenantId: string, id: string, status: string) {
+    await this.requireCourseCategory(tenantId, id);
+    const next = status === "inactive" ? "inactive" : "active";
+    await this.db
+      .update(lmsCourseCategories)
+      .set({ status: next, updatedAt: new Date() })
+      .where(and(eq(lmsCourseCategories.id, id), eq(lmsCourseCategories.tenantId, tenantId)));
+    return (await this.listCourseCategories(tenantId)).find((item) => item.id === id);
+  }
+
+  async listCourseLevels(tenantId: string) {
+    const rows = await this.db
+      .select({
+        id: lmsCourseLevels.id,
+        name: lmsCourseLevels.name,
+        status: lmsCourseLevels.status,
+      })
+      .from(lmsCourseLevels)
+      .where(eq(lmsCourseLevels.tenantId, tenantId))
+      .orderBy(asc(lmsCourseLevels.name));
+    if (rows.length) return rows;
+    const seeds = ["Advance", "Beginner", "Intermediate", "Phd", "Pro"];
+    await this.db.insert(lmsCourseLevels).values(seeds.map((name) => ({ tenantId, name, status: "active" })));
+    return this.db
+      .select({
+        id: lmsCourseLevels.id,
+        name: lmsCourseLevels.name,
+        status: lmsCourseLevels.status,
+      })
+      .from(lmsCourseLevels)
+      .where(eq(lmsCourseLevels.tenantId, tenantId))
+      .orderBy(asc(lmsCourseLevels.name));
+  }
+
+  async createCourseLevel(tenantId: string, body: Record<string, unknown>) {
+    const name = required(body.name, "Level Title");
+    const existing = await this.listCourseLevels(tenantId);
+    if (existing.some((row) => row.name.toLowerCase() === name.toLowerCase())) {
+      throw new BadRequestException("A level with this title already exists.");
+    }
+    const [row] = await this.db.insert(lmsCourseLevels).values({ tenantId, name, status: "active" }).returning({ id: lmsCourseLevels.id });
+    return (await this.listCourseLevels(tenantId)).find((item) => item.id === row.id);
+  }
+
+  async updateCourseLevel(tenantId: string, id: string, body: Record<string, unknown>) {
+    await this.requireCourseLevel(tenantId, id);
+    const name = required(body.name, "Level Title");
+    const clash = await this.listCourseLevels(tenantId);
+    if (clash.some((row) => row.id !== id && row.name.toLowerCase() === name.toLowerCase())) {
+      throw new BadRequestException("A level with this title already exists.");
+    }
+    await this.db
+      .update(lmsCourseLevels)
+      .set({ name, updatedAt: new Date() })
+      .where(and(eq(lmsCourseLevels.id, id), eq(lmsCourseLevels.tenantId, tenantId)));
+    return (await this.listCourseLevels(tenantId)).find((item) => item.id === id);
+  }
+
+  async setCourseLevelStatus(tenantId: string, id: string, status: string) {
+    await this.requireCourseLevel(tenantId, id);
+    const next = status === "inactive" ? "inactive" : "active";
+    await this.db
+      .update(lmsCourseLevels)
+      .set({ status: next, updatedAt: new Date() })
+      .where(and(eq(lmsCourseLevels.id, id), eq(lmsCourseLevels.tenantId, tenantId)));
+    return (await this.listCourseLevels(tenantId)).find((item) => item.id === id);
+  }
+
+  async getVimeoSettings(tenantId: string) {
+    const [row] = await this.db.select().from(lmsVimeoSettings).where(eq(lmsVimeoSettings.tenantId, tenantId)).limit(1);
+    return (
+      row ?? {
+        tenantId,
+        sameApiForAll: true,
+        clientId: "",
+        clientSecret: "",
+        accessToken: "",
+        uploadType: "direct",
+      }
+    );
+  }
+
+  async saveVimeoSettings(tenantId: string, body: Record<string, unknown>) {
+    const clientId = optionalText(body.clientId);
+    const clientSecret = optionalText(body.clientSecret);
+    const accessToken = optionalText(body.accessToken);
+    if (!clientId) throw new BadRequestException("Vimeo Client is required.");
+    if (!clientSecret) throw new BadRequestException("Vimeo Secret is required.");
+    if (!accessToken) throw new BadRequestException("Vimeo Access is required.");
+    const uploadType = (optionalText(body.uploadType) ?? "direct").toLowerCase();
+    if (!["direct", "form"].includes(uploadType)) throw new BadRequestException("Pick a video upload type.");
+    const values = {
+      sameApiForAll: body.sameApiForAll !== false && body.sameApiForAll !== "false" && body.sameApiForAll !== "no",
+      clientId,
+      clientSecret,
+      accessToken,
+      uploadType,
+      updatedAt: new Date(),
+    };
+    const [existing] = await this.db.select({ tenantId: lmsVimeoSettings.tenantId }).from(lmsVimeoSettings).where(eq(lmsVimeoSettings.tenantId, tenantId)).limit(1);
+    if (existing) {
+      await this.db.update(lmsVimeoSettings).set(values).where(eq(lmsVimeoSettings.tenantId, tenantId));
+    } else {
+      await this.db.insert(lmsVimeoSettings).values({ tenantId, ...values });
+    }
+    return this.getVimeoSettings(tenantId);
+  }
+
+  async getLmsSettings(tenantId: string) {
+    const [row] = await this.db.select().from(lmsSettings).where(eq(lmsSettings.tenantId, tenantId)).limit(1);
+    if (row) return row;
+    const defaults = defaultLmsSettings(tenantId);
+    try {
+      await this.db.insert(lmsSettings).values(defaults);
+    } catch {
+      const [again] = await this.db.select().from(lmsSettings).where(eq(lmsSettings.tenantId, tenantId)).limit(1);
+      if (again) return again;
+    }
+    return defaults;
+  }
+
+  async saveLmsSettings(tenantId: string, body: Record<string, unknown>) {
+    const adminCommission = numberValue(body.adminCommission ?? 30, "Admin Commission");
+    const teacherCommission = numberValue(body.teacherCommission ?? 70, "Teacher Commission");
+    if (adminCommission < 0 || teacherCommission < 0) throw new BadRequestException("Commission cannot be negative.");
+    if (Math.round(adminCommission * 100) + Math.round(teacherCommission * 100) !== 10000) {
+      throw new BadRequestException("Admin and teacher commission must add up to 100%.");
+    }
+    const payLaterDueDay = Math.round(numberValue(body.payLaterDueDay ?? 10, "Pay Later Due Day"));
+    if (payLaterDueDay < 0) throw new BadRequestException("Pay later due day cannot be negative.");
+    const values = {
+      adminCommission: adminCommission.toFixed(2),
+      teacherCommission: teacherCommission.toFixed(2),
+      showReview: parseFlag(body.showReview, false),
+      showInstructorReview: parseFlag(body.showInstructorReview, true),
+      showQa: parseFlag(body.showQa, true),
+      lmsCheckout: parseFlag(body.lmsCheckout, true),
+      payLater: parseFlag(body.payLater, false),
+      payLaterDueDay,
+      payLaterMessage: optionalText(body.payLaterMessage) ?? "Hello Your Payment Will Be Adds Into Fees",
+      hosts: parseHosts(body.hosts),
+      showInstructorEnrolled: parseFlag(body.showInstructorEnrolled, true),
+      autoApproveCourse: parseFlag(body.autoApproveCourse, false),
+      showInstructorCourses: parseFlag(body.showInstructorCourses, true),
+      lessonCompleteManually: parseFlag(body.lessonCompleteManually, false),
+      videoSeekBar: parseFlag(body.videoSeekBar, false),
+      youtubeDefaultPlayer: parseFlag(body.youtubeDefaultPlayer, false),
+      updatedAt: new Date(),
+    };
+    const [existing] = await this.db.select({ tenantId: lmsSettings.tenantId }).from(lmsSettings).where(eq(lmsSettings.tenantId, tenantId)).limit(1);
+    if (existing) await this.db.update(lmsSettings).set(values).where(eq(lmsSettings.tenantId, tenantId));
+    else await this.db.insert(lmsSettings).values({ tenantId, ...values });
+    return this.getLmsSettings(tenantId);
+  }
+
+  async deleteCourseLevel(tenantId: string, id: string) {
+    await this.requireCourseLevel(tenantId, id);
+    await this.db.delete(lmsCourseLevels).where(and(eq(lmsCourseLevels.id, id), eq(lmsCourseLevels.tenantId, tenantId)));
+    return { ok: true };
+  }
+
+  async deleteCourseCategory(tenantId: string, id: string) {
+    await this.requireCourseCategory(tenantId, id);
+    await this.db
+      .update(lmsCourseCategories)
+      .set({ parentId: null })
+      .where(and(eq(lmsCourseCategories.tenantId, tenantId), eq(lmsCourseCategories.parentId, id)));
+    try {
+      await this.db.delete(lmsCourseCategories).where(and(eq(lmsCourseCategories.id, id), eq(lmsCourseCategories.tenantId, tenantId)));
+    } catch (error) {
+      const cause = (error as { cause?: { code?: string } }).cause;
+      if (cause?.code === "23503" || (error as { code?: string }).code === "23503") {
+        throw new BadRequestException("This category is used by a course and cannot be deleted.");
+      }
+      throw error;
+    }
+    return { ok: true };
+  }
+
+  listCourseSubcategories(tenantId: string, categoryId?: string) {
+    const filters = [eq(lmsCourseSubcategories.tenantId, tenantId)];
+    if (categoryId) filters.push(eq(lmsCourseSubcategories.categoryId, categoryId));
+    return this.db
+      .select({
+        id: lmsCourseSubcategories.id,
+        categoryId: lmsCourseSubcategories.categoryId,
+        name: lmsCourseSubcategories.name,
+      })
+      .from(lmsCourseSubcategories)
+      .where(and(...filters))
+      .orderBy(asc(lmsCourseSubcategories.name));
+  }
+
+  async createCourseSubcategory(tenantId: string, body: Record<string, unknown>) {
+    const categoryId = required(body.categoryId, "Category");
+    await this.requireCourseCategory(tenantId, categoryId);
+    const name = required(body.name, "SubCategory");
+    const rows = await this.listCourseSubcategories(tenantId, categoryId);
+    if (rows.some((row) => row.name.toLowerCase() === name.toLowerCase())) {
+      throw new BadRequestException("A subcategory with this name already exists.");
+    }
+    const [row] = await this.db.insert(lmsCourseSubcategories).values({ tenantId, categoryId, name }).returning({ id: lmsCourseSubcategories.id });
+    return (await this.listCourseSubcategories(tenantId, categoryId)).find((item) => item.id === row.id);
+  }
+
+  listCourses(tenantId: string) {
+    return this.db
+      .select({
+        id: lmsCourses.id,
+        title: lmsCourses.title,
+        categoryId: lmsCourses.categoryId,
+        categoryName: lmsCourseCategories.name,
+        subcategoryId: lmsCourseSubcategories.id,
+        subcategoryName: lmsCourseSubcategories.name,
+        classId: lmsCourses.classId,
+        className: classes.name,
+        sectionId: lmsCourses.sectionId,
+        sectionName: academicSections.name,
+        price: lmsCourses.price,
+        isFree: lmsCourses.isFree,
+        published: lmsCourses.published,
+        chapterCount: lmsCourses.chapterCount,
+        lessonCount: lmsCourses.lessonCount,
+        instructorId: lmsCourses.instructorId,
+        instructorName: employees.name,
+        createdByName: lmsCourses.createdByName,
+        createdAt: lmsCourses.createdAt,
+      })
+      .from(lmsCourses)
+      .innerJoin(lmsCourseCategories, eq(lmsCourseCategories.id, lmsCourses.categoryId))
+      .leftJoin(lmsCourseSubcategories, eq(lmsCourseSubcategories.id, lmsCourses.subcategoryId))
+      .leftJoin(classes, eq(classes.id, lmsCourses.classId))
+      .leftJoin(academicSections, eq(academicSections.id, lmsCourses.sectionId))
+      .leftJoin(employees, eq(employees.id, lmsCourses.instructorId))
+      .where(eq(lmsCourses.tenantId, tenantId))
+      .orderBy(desc(lmsCourses.createdAt));
+  }
+
+  async getCourse(tenantId: string, id: string) {
+    const assistants = alias(employees, "assistant_teachers");
+    const [row] = await this.db
+      .select({
+        id: lmsCourses.id,
+        title: lmsCourses.title,
+        categoryId: lmsCourses.categoryId,
+        categoryName: lmsCourseCategories.name,
+        subcategoryId: lmsCourses.subcategoryId,
+        subcategoryName: lmsCourseSubcategories.name,
+        classId: lmsCourses.classId,
+        className: classes.name,
+        sectionId: lmsCourses.sectionId,
+        sectionName: academicSections.name,
+        subjectId: lmsCourses.subjectId,
+        subjectName: subjects.name,
+        dripContent: lmsCourses.dripContent,
+        instructorId: lmsCourses.instructorId,
+        instructorName: employees.name,
+        assistantTeacherId: lmsCourses.assistantTeacherId,
+        assistantTeacherName: assistants.name,
+        prerequisites: lmsCourses.prerequisites,
+        overview: lmsCourses.overview,
+        description: lmsCourses.description,
+        modeOfDelivery: lmsCourses.modeOfDelivery,
+        level: lmsCourses.level,
+        completeSequence: lmsCourses.completeSequence,
+        viewScope: lmsCourses.viewScope,
+        durationMinutes: lmsCourses.durationMinutes,
+        certificateTemplateId: lmsCourses.certificateTemplateId,
+        previewImage: lmsCourses.previewImage,
+        isFree: lmsCourses.isFree,
+        price: lmsCourses.price,
+        discountPrice: lmsCourses.discountPrice,
+        relatedCourseId: lmsCourses.relatedCourseId,
+        metaKeywords: lmsCourses.metaKeywords,
+        metaDescription: lmsCourses.metaDescription,
+        published: lmsCourses.published,
+        chapterCount: lmsCourses.chapterCount,
+        lessonCount: lmsCourses.lessonCount,
+        createdByName: lmsCourses.createdByName,
+        createdAt: lmsCourses.createdAt,
+      })
+      .from(lmsCourses)
+      .innerJoin(lmsCourseCategories, eq(lmsCourseCategories.id, lmsCourses.categoryId))
+      .leftJoin(lmsCourseSubcategories, eq(lmsCourseSubcategories.id, lmsCourses.subcategoryId))
+      .leftJoin(classes, eq(classes.id, lmsCourses.classId))
+      .leftJoin(academicSections, eq(academicSections.id, lmsCourses.sectionId))
+      .leftJoin(subjects, eq(subjects.id, lmsCourses.subjectId))
+      .leftJoin(employees, eq(employees.id, lmsCourses.instructorId))
+      .leftJoin(assistants, eq(assistants.id, lmsCourses.assistantTeacherId))
+      .where(and(eq(lmsCourses.id, id), eq(lmsCourses.tenantId, tenantId)))
+      .limit(1);
+    if (!row) throw new NotFoundException("Course not found");
+    return row;
+  }
+
+  async createCourse(tenantId: string, user: { id: string; name: string }, body: Record<string, unknown>) {
+    const payload = await this.coursePayload(tenantId, body);
+    const settings = await this.getLmsSettings(tenantId);
+    const published = this.publishedFlag(body.published, settings.autoApproveCourse);
+    const [row] = await this.db
+      .insert(lmsCourses)
+      .values({ tenantId, createdById: user.id, createdByName: user.name, published, ...payload })
+      .returning({ id: lmsCourses.id });
+    return (await this.listCourses(tenantId)).find((item) => item.id === row.id);
+  }
+
+  async updateCourse(tenantId: string, id: string, body: Record<string, unknown>) {
+    await this.requireCourse(tenantId, id);
+    const payload = await this.coursePayload(tenantId, body);
+    const published =
+      body.published === true || body.published === "true" ? true : body.published === false || body.published === "false" ? false : undefined;
+    await this.db
+      .update(lmsCourses)
+      .set({ ...payload, ...(published === undefined ? {} : { published }), updatedAt: new Date() })
+      .where(and(eq(lmsCourses.id, id), eq(lmsCourses.tenantId, tenantId)));
+    return (await this.listCourses(tenantId)).find((item) => item.id === id);
+  }
+
+  async setCoursePublished(tenantId: string, id: string, published: boolean) {
+    await this.requireCourse(tenantId, id);
+    await this.db
+      .update(lmsCourses)
+      .set({ published, updatedAt: new Date() })
+      .where(and(eq(lmsCourses.id, id), eq(lmsCourses.tenantId, tenantId)));
+    return (await this.listCourses(tenantId)).find((item) => item.id === id);
+  }
+
+  async deleteCourse(tenantId: string, id: string) {
+    await this.requireCourse(tenantId, id);
+    await this.db.delete(lmsCourses).where(and(eq(lmsCourses.id, id), eq(lmsCourses.tenantId, tenantId)));
+    return { ok: true };
+  }
+
+  async listEnrolls(tenantId: string) {
+    return this.db
+      .select({
+        id: lmsCourseEnrolls.id,
+        courseId: lmsCourseEnrolls.courseId,
+        courseTitle: lmsCourses.title,
+        studentId: lmsCourseEnrolls.studentId,
+        studentName: students.name,
+        instructorId: lmsCourseEnrolls.instructorId,
+        instructorName: employees.name,
+        classId: lmsCourseEnrolls.classId,
+        className: classes.name,
+        sectionId: lmsCourseEnrolls.sectionId,
+        sectionName: academicSections.name,
+        paidAmount: lmsCourseEnrolls.paidAmount,
+        details: lmsCourseEnrolls.details,
+        paymentMethod: lmsCourseEnrolls.paymentMethod,
+        purchaseDate: lmsCourseEnrolls.purchaseDate,
+        isFree: lmsCourseEnrolls.isFree,
+        status: lmsCourseEnrolls.status,
+        dueDate: lmsCourseEnrolls.dueDate,
+        createdAt: lmsCourseEnrolls.createdAt,
+      })
+      .from(lmsCourseEnrolls)
+      .innerJoin(lmsCourses, eq(lmsCourses.id, lmsCourseEnrolls.courseId))
+      .innerJoin(students, eq(students.id, lmsCourseEnrolls.studentId))
+      .leftJoin(employees, eq(employees.id, lmsCourseEnrolls.instructorId))
+      .leftJoin(classes, eq(classes.id, lmsCourseEnrolls.classId))
+      .leftJoin(academicSections, eq(academicSections.id, lmsCourseEnrolls.sectionId))
+      .where(eq(lmsCourseEnrolls.tenantId, tenantId))
+      .orderBy(desc(lmsCourseEnrolls.purchaseDate));
+  }
+
+  async createEnroll(tenantId: string, body: Record<string, unknown>) {
+    const payload = await this.enrollPayload(tenantId, body);
+    try {
+      const [row] = await this.db.insert(lmsCourseEnrolls).values({ tenantId, ...payload }).returning({ id: lmsCourseEnrolls.id });
+      await this.syncPurchaseFromEnroll(tenantId, row.id, payload);
+      await this.syncInvoiceFromEnroll(tenantId, row.id, payload);
+      return (await this.listEnrolls(tenantId)).find((item) => item.id === row.id);
+    } catch (error) {
+      if (this.unique(error)) throw new ConflictException("This student is already enrolled in that course.");
+      throw error;
+    }
+  }
+
+  async updateEnroll(tenantId: string, id: string, body: Record<string, unknown>) {
+    await this.requireEnroll(tenantId, id);
+    const payload = await this.enrollPayload(tenantId, body);
+    try {
+      await this.db
+        .update(lmsCourseEnrolls)
+        .set({ ...payload, updatedAt: new Date() })
+        .where(and(eq(lmsCourseEnrolls.id, id), eq(lmsCourseEnrolls.tenantId, tenantId)));
+      await this.syncPurchaseFromEnroll(tenantId, id, payload);
+      await this.syncInvoiceFromEnroll(tenantId, id, payload);
+    } catch (error) {
+      if (this.unique(error)) throw new ConflictException("This student is already enrolled in that course.");
+      throw error;
+    }
+    return (await this.listEnrolls(tenantId)).find((item) => item.id === id);
+  }
+
+  async listPurchases(tenantId: string) {
+    return this.db
+      .select({
+        id: lmsPurchaseLogs.id,
+        enrollId: lmsPurchaseLogs.enrollId,
+        studentId: lmsPurchaseLogs.studentId,
+        studentName: students.name,
+        classId: lmsPurchaseLogs.classId,
+        className: classes.name,
+        sectionId: lmsPurchaseLogs.sectionId,
+        sectionName: academicSections.name,
+        paymentDate: lmsPurchaseLogs.paymentDate,
+        amount: lmsPurchaseLogs.amount,
+        note: lmsPurchaseLogs.note,
+        fileName: lmsPurchaseLogs.fileName,
+        fileData: lmsPurchaseLogs.fileData,
+        status: lmsPurchaseLogs.status,
+        createdAt: lmsPurchaseLogs.createdAt,
+      })
+      .from(lmsPurchaseLogs)
+      .innerJoin(students, eq(students.id, lmsPurchaseLogs.studentId))
+      .leftJoin(classes, eq(classes.id, lmsPurchaseLogs.classId))
+      .leftJoin(academicSections, eq(academicSections.id, lmsPurchaseLogs.sectionId))
+      .where(eq(lmsPurchaseLogs.tenantId, tenantId))
+      .orderBy(desc(lmsPurchaseLogs.paymentDate));
+  }
+
+  async createPurchase(tenantId: string, body: Record<string, unknown>) {
+    const payload = await this.purchasePayload(tenantId, body);
+    const [row] = await this.db.insert(lmsPurchaseLogs).values({ tenantId, ...payload }).returning({ id: lmsPurchaseLogs.id });
+    return (await this.listPurchases(tenantId)).find((item) => item.id === row.id);
+  }
+
+  async updatePurchase(tenantId: string, id: string, body: Record<string, unknown>) {
+    await this.requirePurchase(tenantId, id);
+    const payload = await this.purchasePayload(tenantId, body);
+    await this.db
+      .update(lmsPurchaseLogs)
+      .set({ ...payload, updatedAt: new Date() })
+      .where(and(eq(lmsPurchaseLogs.id, id), eq(lmsPurchaseLogs.tenantId, tenantId)));
+    return (await this.listPurchases(tenantId)).find((item) => item.id === id);
+  }
+
+  async deletePurchase(tenantId: string, id: string) {
+    await this.requirePurchase(tenantId, id);
+    await this.db.delete(lmsPurchaseLogs).where(and(eq(lmsPurchaseLogs.id, id), eq(lmsPurchaseLogs.tenantId, tenantId)));
+    return { ok: true };
+  }
+
+  async listFeeInvoices(tenantId: string) {
+    const rows = await this.db
+      .select({
+        id: lmsFeeInvoices.id,
+        studentId: lmsFeeInvoices.studentId,
+        studentName: students.name,
+        courseId: lmsFeeInvoices.courseId,
+        courseTitle: lmsCourses.title,
+        amount: lmsFeeInvoices.amount,
+        waiver: lmsFeeInvoices.waiver,
+        fine: lmsFeeInvoices.fine,
+        paid: lmsFeeInvoices.paid,
+        adminShare: lmsFeeInvoices.adminShare,
+        teacherShare: lmsFeeInvoices.teacherShare,
+        status: lmsFeeInvoices.status,
+        invoiceDate: lmsFeeInvoices.invoiceDate,
+      })
+      .from(lmsFeeInvoices)
+      .innerJoin(students, eq(students.id, lmsFeeInvoices.studentId))
+      .leftJoin(lmsCourses, eq(lmsCourses.id, lmsFeeInvoices.courseId))
+      .where(eq(lmsFeeInvoices.tenantId, tenantId))
+      .orderBy(desc(lmsFeeInvoices.invoiceDate));
+    return rows.map((row) => {
+      const amount = Number(row.amount);
+      const waiver = Number(row.waiver);
+      const fine = Number(row.fine);
+      const paid = Number(row.paid);
+      const balance = Math.round((amount - waiver + fine - paid) * 100) / 100;
+      return { ...row, balance: balance.toFixed(2) };
+    });
+  }
+
+  async createFeeInvoice(tenantId: string, body: Record<string, unknown>) {
+    const payload = await this.feeInvoicePayload(tenantId, body);
+    const [row] = await this.db.insert(lmsFeeInvoices).values({ tenantId, ...payload }).returning({ id: lmsFeeInvoices.id });
+    return (await this.listFeeInvoices(tenantId)).find((item) => item.id === row.id);
+  }
+
+  async updateFeeInvoice(tenantId: string, id: string, body: Record<string, unknown>) {
+    await this.requireFeeInvoice(tenantId, id);
+    const payload = await this.feeInvoicePayload(tenantId, body);
+    await this.db
+      .update(lmsFeeInvoices)
+      .set({ ...payload, updatedAt: new Date() })
+      .where(and(eq(lmsFeeInvoices.id, id), eq(lmsFeeInvoices.tenantId, tenantId)));
+    return (await this.listFeeInvoices(tenantId)).find((item) => item.id === id);
+  }
+
+  async collectFeeInvoice(tenantId: string, id: string, body: Record<string, unknown>) {
+    const [row] = await this.db
+      .select()
+      .from(lmsFeeInvoices)
+      .where(and(eq(lmsFeeInvoices.id, id), eq(lmsFeeInvoices.tenantId, tenantId)))
+      .limit(1);
+    if (!row) throw new NotFoundException("Invoice not found");
+    if (row.status === "cancelled") throw new BadRequestException("This invoice is cancelled.");
+    const extra = numberValue(body.paid, "Paid");
+    if (extra <= 0) throw new BadRequestException("Enter an amount to collect.");
+    const paid = Number(row.paid) + extra;
+    const status = this.invoiceStatus(Number(row.amount), Number(row.waiver), Number(row.fine), paid);
+    await this.db
+      .update(lmsFeeInvoices)
+      .set({ paid: paid.toFixed(2), status, updatedAt: new Date() })
+      .where(eq(lmsFeeInvoices.id, id));
+    return (await this.listFeeInvoices(tenantId)).find((item) => item.id === id);
+  }
+
+  async deleteFeeInvoice(tenantId: string, id: string) {
+    await this.requireFeeInvoice(tenantId, id);
+    await this.db.delete(lmsFeeInvoices).where(and(eq(lmsFeeInvoices.id, id), eq(lmsFeeInvoices.tenantId, tenantId)));
+    return { ok: true };
+  }
+
+  async deleteEnroll(tenantId: string, id: string) {
+    await this.requireEnroll(tenantId, id);
+    await this.db.delete(lmsCourseEnrolls).where(and(eq(lmsCourseEnrolls.id, id), eq(lmsCourseEnrolls.tenantId, tenantId)));
+    return { ok: true };
+  }
+
+  private async enrollPayload(tenantId: string, body: Record<string, unknown>) {
+    const settings = await this.getLmsSettings(tenantId);
+    const courseId = required(body.courseId, "Course");
+    await this.requireCourse(tenantId, courseId);
+    const studentId = required(body.studentId, "Student");
+    const [student] = await this.db
+      .select({ id: students.id, classId: students.classId, sectionId: students.sectionId })
+      .from(students)
+      .where(and(eq(students.id, studentId), eq(students.tenantId, tenantId)))
+      .limit(1);
+    if (!student) throw new BadRequestException("Student was not found.");
+    const instructorId = optionalText(body.instructorId);
+    if (instructorId) await this.requireEmployee(tenantId, instructorId);
+    const classId = optionalText(body.classId) ?? student.classId;
+    const sectionId = optionalText(body.sectionId) ?? student.sectionId;
+    let isFree = body.isFree === true || body.isFree === "true" || !settings.lmsCheckout;
+    const paymentMethod = (optionalText(body.paymentMethod) ?? "cash").toLowerCase();
+    if (!["cash", "bank", "online", "cheque"].includes(paymentMethod)) throw new BadRequestException("Pick a payment method.");
+    let status = (optionalText(body.status) ?? "approved").toLowerCase();
+    if (!["approved", "pending", "cancelled"].includes(status)) throw new BadRequestException("Pick a status.");
+    const purchaseRaw = optionalText(body.purchaseDate);
+    const purchaseDate = purchaseRaw ? new Date(purchaseRaw) : new Date();
+    if (Number.isNaN(purchaseDate.getTime())) throw new BadRequestException("Purchase date is not valid.");
+    const paidAmount = isFree ? 0 : numberValue(body.paidAmount ?? 0, "Paid Amount");
+    if (!isFree && paidAmount <= 0 && !settings.payLater) {
+      throw new BadRequestException("Paid amount is required unless Pay Later is enabled.");
+    }
+    let details = optionalText(body.details);
+    let dueDate: Date | null = null;
+    if (!isFree && paidAmount <= 0 && settings.payLater) {
+      status = status === "cancelled" ? status : "pending";
+      details = details ?? settings.payLaterMessage;
+      dueDate = new Date(purchaseDate);
+      dueDate.setDate(dueDate.getDate() + settings.payLaterDueDay);
+    }
+    return {
+      courseId,
+      studentId,
+      instructorId,
+      classId,
+      sectionId,
+      paidAmount: paidAmount.toFixed(2),
+      details,
+      paymentMethod,
+      purchaseDate,
+      isFree,
+      status,
+      dueDate,
+    };
+  }
+
+  private invoiceStatus(amount: number, waiver: number, fine: number, paid: number) {
+    const balance = amount - waiver + fine - paid;
+    if (balance <= 0.009) return "paid";
+    if (paid > 0) return "partial";
+    return "unpaid";
+  }
+
+  private async syncInvoiceFromEnroll(
+    tenantId: string,
+    enrollId: string,
+    payload: {
+      courseId: string;
+      studentId: string | null;
+      paidAmount: string;
+      isFree: boolean;
+      purchaseDate: Date;
+      status: string;
+    },
+  ) {
+    if (!payload.studentId) return;
+    const [course] = await this.db
+      .select({ price: lmsCourses.price, discountPrice: lmsCourses.discountPrice, isFree: lmsCourses.isFree })
+      .from(lmsCourses)
+      .where(and(eq(lmsCourses.id, payload.courseId), eq(lmsCourses.tenantId, tenantId)))
+      .limit(1);
+    const amount = Number(course?.price ?? payload.paidAmount);
+    const discount = Number(course?.discountPrice ?? 0);
+    const waiver = payload.isFree || course?.isFree ? amount : discount > 0 && discount < amount ? amount - discount : 0;
+    const paid = Number(payload.paidAmount);
+    const settings = await this.getLmsSettings(tenantId);
+    const shares = commissionShares(amount - waiver, Number(settings.adminCommission), Number(settings.teacherCommission));
+    const values = {
+      studentId: payload.studentId,
+      courseId: payload.courseId,
+      amount: amount.toFixed(2),
+      waiver: waiver.toFixed(2),
+      paid: paid.toFixed(2),
+      adminShare: shares.adminShare.toFixed(2),
+      teacherShare: shares.teacherShare.toFixed(2),
+      status: payload.status === "cancelled" ? "cancelled" : this.invoiceStatus(amount, waiver, 0, paid),
+      invoiceDate: payload.purchaseDate,
+      updatedAt: new Date(),
+    };
+    const [existing] = await this.db
+      .select({ id: lmsFeeInvoices.id, fine: lmsFeeInvoices.fine })
+      .from(lmsFeeInvoices)
+      .where(and(eq(lmsFeeInvoices.tenantId, tenantId), eq(lmsFeeInvoices.enrollId, enrollId)))
+      .limit(1);
+    if (existing) {
+      await this.db
+        .update(lmsFeeInvoices)
+        .set({ ...values, status: payload.status === "cancelled" ? "cancelled" : this.invoiceStatus(amount, waiver, Number(existing.fine), paid) })
+        .where(eq(lmsFeeInvoices.id, existing.id));
+      return;
+    }
+    await this.db.insert(lmsFeeInvoices).values({ tenantId, enrollId, fine: "0.00", ...values });
+  }
+
+  private async feeInvoicePayload(tenantId: string, body: Record<string, unknown>) {
+    const studentId = required(body.studentId, "Student");
+    const [student] = await this.db
+      .select({ id: students.id })
+      .from(students)
+      .where(and(eq(students.id, studentId), eq(students.tenantId, tenantId)))
+      .limit(1);
+    if (!student) throw new BadRequestException("Student was not found.");
+    const courseId = optionalText(body.courseId);
+    if (courseId) await this.requireCourse(tenantId, courseId);
+    const amount = numberValue(body.amount ?? 0, "Amount");
+    const waiver = numberValue(body.waiver ?? 0, "Waiver");
+    const fine = numberValue(body.fine ?? 0, "Fine");
+    const paid = numberValue(body.paid ?? 0, "Paid");
+    const dateRaw = optionalText(body.invoiceDate);
+    const invoiceDate = dateRaw ? new Date(dateRaw) : new Date();
+    if (Number.isNaN(invoiceDate.getTime())) throw new BadRequestException("Date is not valid.");
+    const cancelled = (optionalText(body.status) ?? "").toLowerCase() === "cancelled";
+    const settings = await this.getLmsSettings(tenantId);
+    const shares = commissionShares(amount - waiver + fine, Number(settings.adminCommission), Number(settings.teacherCommission));
+    return {
+      studentId,
+      courseId,
+      amount: amount.toFixed(2),
+      waiver: waiver.toFixed(2),
+      fine: fine.toFixed(2),
+      paid: paid.toFixed(2),
+      adminShare: shares.adminShare.toFixed(2),
+      teacherShare: shares.teacherShare.toFixed(2),
+      status: cancelled ? "cancelled" : this.invoiceStatus(amount, waiver, fine, paid),
+      invoiceDate,
+    };
+  }
+
+  private async requireFeeInvoice(tenantId: string, id: string) {
+    const [row] = await this.db
+      .select({ id: lmsFeeInvoices.id })
+      .from(lmsFeeInvoices)
+      .where(and(eq(lmsFeeInvoices.id, id), eq(lmsFeeInvoices.tenantId, tenantId)))
+      .limit(1);
+    if (!row) throw new NotFoundException("Invoice not found");
+  }
+
+  private async syncPurchaseFromEnroll(
+    tenantId: string,
+    enrollId: string,
+    payload: {
+      studentId: string | null;
+      classId: string | null;
+      sectionId: string | null;
+      paidAmount: string;
+      details: string | null;
+      purchaseDate: Date;
+      status: string;
+    },
+  ) {
+    if (!payload.studentId) return;
+    const values = {
+      studentId: payload.studentId,
+      classId: payload.classId,
+      sectionId: payload.sectionId,
+      paymentDate: payload.purchaseDate,
+      amount: payload.paidAmount,
+      note: payload.details,
+      status: payload.status === "pending" ? "pending" : payload.status === "cancelled" ? "cancelled" : "paid",
+      updatedAt: new Date(),
+    };
+    const [existing] = await this.db
+      .select({ id: lmsPurchaseLogs.id })
+      .from(lmsPurchaseLogs)
+      .where(and(eq(lmsPurchaseLogs.tenantId, tenantId), eq(lmsPurchaseLogs.enrollId, enrollId)))
+      .limit(1);
+    if (existing) {
+      await this.db.update(lmsPurchaseLogs).set(values).where(eq(lmsPurchaseLogs.id, existing.id));
+      return;
+    }
+    await this.db.insert(lmsPurchaseLogs).values({ tenantId, enrollId, ...values });
+  }
+
+  private async purchasePayload(tenantId: string, body: Record<string, unknown>) {
+    const studentId = required(body.studentId, "Student");
+    const [student] = await this.db
+      .select({ id: students.id, classId: students.classId, sectionId: students.sectionId })
+      .from(students)
+      .where(and(eq(students.id, studentId), eq(students.tenantId, tenantId)))
+      .limit(1);
+    if (!student) throw new BadRequestException("Student was not found.");
+    const status = (optionalText(body.status) ?? "paid").toLowerCase();
+    if (!["paid", "pending", "cancelled"].includes(status)) throw new BadRequestException("Pick a status.");
+    const dateRaw = optionalText(body.paymentDate);
+    const paymentDate = dateRaw ? new Date(dateRaw) : new Date();
+    if (Number.isNaN(paymentDate.getTime())) throw new BadRequestException("Payment date is not valid.");
+    const fileName = optionalText(body.fileName);
+    const fileData = this.purchaseFile(optionalText(body.fileData));
+    return {
+      studentId,
+      classId: optionalText(body.classId) ?? student.classId,
+      sectionId: optionalText(body.sectionId) ?? student.sectionId,
+      paymentDate,
+      amount: numberValue(body.amount ?? 0, "Amount").toFixed(2),
+      note: optionalText(body.note),
+      fileName: fileData ? fileName ?? "receipt" : null,
+      fileData,
+      status,
+    };
+  }
+
+  private purchaseFile(value: string | null) {
+    if (!value) return null;
+    if (!/^data:(image\/(png|jpe?g|webp)|application\/pdf);base64,[A-Za-z0-9+/=]+$/.test(value)) {
+      throw new BadRequestException("File must be jpg, jpeg, png, webp, or pdf.");
+    }
+    if (value.length > 2_800_000) throw new BadRequestException("File is too large.");
+    return value;
+  }
+
+  private async requirePurchase(tenantId: string, id: string) {
+    const [row] = await this.db
+      .select({ id: lmsPurchaseLogs.id })
+      .from(lmsPurchaseLogs)
+      .where(and(eq(lmsPurchaseLogs.id, id), eq(lmsPurchaseLogs.tenantId, tenantId)))
+      .limit(1);
+    if (!row) throw new NotFoundException("Purchase log not found");
+  }
+
+  private async requireEnroll(tenantId: string, id: string) {
+    const [row] = await this.db
+      .select({ id: lmsCourseEnrolls.id })
+      .from(lmsCourseEnrolls)
+      .where(and(eq(lmsCourseEnrolls.id, id), eq(lmsCourseEnrolls.tenantId, tenantId)))
+      .limit(1);
+    if (!row) throw new NotFoundException("Enrollment not found");
+  }
+
+  private async coursePayload(tenantId: string, body: Record<string, unknown>) {
+    const title = required(body.title, "Title");
+    let categoryId = optionalText(body.categoryId);
+    const categoryName = optionalText(body.categoryName);
+    if (!categoryId && categoryName) {
+      const created = await this.createCourseCategory(tenantId, { name: categoryName });
+      categoryId = created?.id ?? null;
+    }
+    if (!categoryId) throw new BadRequestException("Category is required");
+    await this.requireCourseCategory(tenantId, categoryId);
+    let subcategoryId = optionalText(body.subcategoryId);
+    const subcategoryName = optionalText(body.subcategoryName);
+    if (!subcategoryId && subcategoryName) {
+      const created = await this.createCourseSubcategory(tenantId, { categoryId, name: subcategoryName });
+      subcategoryId = created?.id ?? null;
+    }
+    if (subcategoryId) {
+      const [sub] = await this.db
+        .select({ id: lmsCourseSubcategories.id })
+        .from(lmsCourseSubcategories)
+        .where(
+          and(
+            eq(lmsCourseSubcategories.id, subcategoryId),
+            eq(lmsCourseSubcategories.tenantId, tenantId),
+            eq(lmsCourseSubcategories.categoryId, categoryId),
+          ),
+        )
+        .limit(1);
+      if (!sub) throw new BadRequestException("SubCategory was not found for that category.");
+    }
+    const classId = optionalText(body.classId);
+    const sectionId = optionalText(body.sectionId);
+    if (classId) {
+      const [room] = await this.db
+        .select({ id: classes.id })
+        .from(classes)
+        .where(and(eq(classes.id, classId), eq(classes.tenantId, tenantId)))
+        .limit(1);
+      if (!room) throw new BadRequestException("Class was not found.");
+    }
+    if (sectionId) {
+      if (!classId) throw new BadRequestException("Class is required when a section is selected.");
+      const [link] = await this.db
+        .select({ id: classSectionAssignments.id })
+        .from(classSectionAssignments)
+        .where(
+          and(
+            eq(classSectionAssignments.tenantId, tenantId),
+            eq(classSectionAssignments.classId, classId),
+            eq(classSectionAssignments.sectionId, sectionId),
+          ),
+        )
+        .limit(1);
+      if (!link) throw new BadRequestException("Section was not found for that class.");
+    }
+    const instructorId = optionalText(body.instructorId);
+    if (instructorId) await this.requireEmployee(tenantId, instructorId);
+    const assistantTeacherId = optionalText(body.assistantTeacherId);
+    if (assistantTeacherId) await this.requireEmployee(tenantId, assistantTeacherId);
+    const subjectId = optionalText(body.subjectId);
+    if (subjectId) {
+      const [subject] = await this.db
+        .select({ id: subjects.id })
+        .from(subjects)
+        .where(and(eq(subjects.id, subjectId), eq(subjects.tenantId, tenantId)))
+        .limit(1);
+      if (!subject) throw new BadRequestException("Subject was not found.");
+    }
+    const relatedCourseId = optionalText(body.relatedCourseId);
+    if (relatedCourseId) await this.requireCourse(tenantId, relatedCourseId);
+    const certificateTemplateId = optionalText(body.certificateTemplateId);
+    const modeOfDelivery = (optionalText(body.modeOfDelivery) ?? "online").toLowerCase();
+    if (!["online", "offline", "hybrid"].includes(modeOfDelivery)) throw new BadRequestException("Pick a mode of delivery.");
+    const viewScope = (optionalText(body.viewScope) ?? "public").toLowerCase();
+    if (!["public", "private"].includes(viewScope)) throw new BadRequestException("Pick a view scope.");
+    const isFree = body.isFree === true || body.isFree === "true";
+    const price = isFree ? 0 : numberValue(body.price, "Price");
+    const discountRaw = optionalText(body.discountPrice);
+    const discountPrice = discountRaw ? numberValue(body.discountPrice, "Discount Price") : null;
+    if (discountPrice !== null && discountPrice > price) throw new BadRequestException("Discount price cannot be more than price.");
+    const durationRaw = optionalText(body.durationMinutes) ?? (typeof body.durationMinutes === "number" ? String(body.durationMinutes) : null);
+    const durationMinutes = durationRaw ? numberValue(body.durationMinutes, "Duration") : null;
+    const previewImage = this.courseImage(optionalText(body.previewImage));
+    return {
+      title,
+      categoryId,
+      subcategoryId,
+      classId,
+      sectionId,
+      subjectId,
+      dripContent: body.dripContent === true || body.dripContent === "true",
+      instructorId,
+      assistantTeacherId,
+      prerequisites: optionalText(body.prerequisites),
+      overview: optionalText(body.overview),
+      description: optionalText(body.description),
+      modeOfDelivery,
+      level: optionalText(body.level),
+      completeSequence: body.completeSequence === true || body.completeSequence === "true",
+      viewScope,
+      durationMinutes: durationMinutes === null ? null : Math.round(durationMinutes),
+      certificateTemplateId,
+      previewImage,
+      isFree,
+      price: price.toFixed(2),
+      discountPrice: discountPrice === null ? null : discountPrice.toFixed(2),
+      relatedCourseId,
+      metaKeywords: optionalText(body.metaKeywords),
+      metaDescription: optionalText(body.metaDescription),
+    };
+  }
+
+  private publishedFlag(value: unknown, fallback: boolean) {
+    if (value === true || value === "true") return true;
+    if (value === false || value === "false") return false;
+    return fallback;
+  }
+
+  private courseImage(value: string | null) {
+    if (!value) return null;
+    if (!/^data:image\/(png|jpe?g|webp);base64,[A-Za-z0-9+/=]+$/.test(value)) {
+      throw new BadRequestException("Preview image must be jpg, jpeg, png, or webp.");
+    }
+    if (value.length > 2_800_000) throw new BadRequestException("Preview image is too large.");
+    return value;
+  }
+
+  private async categoryPayload(tenantId: string, body: Record<string, unknown>, id?: string) {
+    const name = required(body.name, "Name");
+    const parentId = optionalText(body.parentId);
+    if (parentId) {
+      if (id && parentId === id) throw new BadRequestException("A category cannot be its own parent.");
+      await this.requireCourseCategory(tenantId, parentId);
+    }
+    const positionRaw = optionalText(body.position) ?? (typeof body.position === "number" ? String(body.position) : null);
+    const position = positionRaw ? Math.round(numberValue(body.position, "Position")) : 0;
+    const status = (optionalText(body.status) ?? "active").toLowerCase();
+    if (!["active", "inactive"].includes(status)) throw new BadRequestException("Pick a status.");
+    return {
+      name,
+      description: optionalText(body.description),
+      parentId,
+      position,
+      status,
+      icon: this.courseImage(optionalText(body.icon)),
+      thumbnail: this.courseImage(optionalText(body.thumbnail)),
+    };
+  }
+
+  private async requireCourseLevel(tenantId: string, id: string) {
+    const [row] = await this.db
+      .select({ id: lmsCourseLevels.id })
+      .from(lmsCourseLevels)
+      .where(and(eq(lmsCourseLevels.id, id), eq(lmsCourseLevels.tenantId, tenantId)))
+      .limit(1);
+    if (!row) throw new NotFoundException("Level not found");
+  }
+
+  private async requireCourseCategory(tenantId: string, id: string) {
+    const [row] = await this.db
+      .select({ id: lmsCourseCategories.id })
+      .from(lmsCourseCategories)
+      .where(and(eq(lmsCourseCategories.id, id), eq(lmsCourseCategories.tenantId, tenantId)))
+      .limit(1);
+    if (!row) throw new NotFoundException("Category not found");
+  }
+
+  private async requireCourse(tenantId: string, id: string) {
+    const [row] = await this.db
+      .select({ id: lmsCourses.id })
+      .from(lmsCourses)
+      .where(and(eq(lmsCourses.id, id), eq(lmsCourses.tenantId, tenantId)))
+      .limit(1);
+    if (!row) throw new NotFoundException("Course not found");
   }
 }

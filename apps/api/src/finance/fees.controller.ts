@@ -68,6 +68,16 @@ export class FeesDeskController {
     return this.fees.saveSettings(user.tenantId, body);
   }
 
+  @Get("fees/invoice-print")
+  invoicePrint(@CurrentUser() user: AuthUser) {
+    return this.fees.invoicePrint(user.tenantId);
+  }
+
+  @Patch("fees/invoice-print")
+  saveInvoicePrint(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.fees.saveInvoicePrint(user.tenantId, body);
+  }
+
   @Get("fees/methods")
   methods(@CurrentUser() user: AuthUser) {
     return this.fees.listMethods(user.tenantId);
