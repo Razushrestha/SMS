@@ -6,6 +6,8 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from "@nestjs/common";
+import { nepalMobile } from "../common/phone";
+import { personName } from "../common/person-name";
 import { randomBytes } from "crypto";
 import {
   admissionFormSettings,
@@ -33,12 +35,14 @@ import {
   studentPromoteSettings,
   studentPromotions,
   students,
+  studentCategories,
   studentOptionalSubjects,
   subjectCatalog,
   subjects,
   type Database,
+  type StudentAdmissionExtra,
 } from "@nepatronix/db";
-import { SQL, and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { SQL, and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import QRCode from "qrcode";
 import type { AuthUser } from "../auth/current-user.decorator";
 import { linkedStudentIds } from "../auth/children";
@@ -67,51 +71,6 @@ function required(value: unknown, label: string) {
     throw new BadRequestException(`${label} is required`);
   }
   return value.trim();
-}
-
-const PERSON_NAME_ERROR = "Only alphabet letters should be written";
-
-function isAlphabetPersonName(value: string) {
-  const name = value.trim();
-  if (!name) return false;
-  let hasLetter = false;
-  for (const ch of name) {
-    if (ch === " " || ch === "'" || ch === "-") continue;
-    const cp = ch.codePointAt(0) ?? 0;
-    if (cp >= 48 && cp <= 57) return false;
-    if (cp === 0x200d || (cp >= 0xfe00 && cp <= 0xfe0f)) return false;
-    if ((cp >= 0x2600 && cp <= 0x27bf) || (cp >= 0x1f000 && cp <= 0x1ffff)) return false;
-    if ((cp >= 65 && cp <= 90) || (cp >= 97 && cp <= 122)) {
-      hasLetter = true;
-      continue;
-    }
-    if (cp <= 0x7f) return false;
-    if (/^\p{L}$/u.test(ch)) {
-      hasLetter = true;
-      continue;
-    }
-    if (/^\p{M}$/u.test(ch)) continue;
-    return false;
-  }
-  return hasLetter;
-}
-
-function personName(value: unknown, label: string, requiredField?: true): string;
-function personName(value: unknown, label: string, requiredField: false): string | null;
-function personName(value: unknown, label: string, requiredField = true) {
-  if (!requiredField) {
-    const raw = optional(value);
-    if (!raw) return null;
-    if (!isAlphabetPersonName(raw)) {
-      throw new BadRequestException(PERSON_NAME_ERROR);
-    }
-    return raw;
-  }
-  const name = required(value, label);
-  if (!isAlphabetPersonName(name)) {
-    throw new BadRequestException(PERSON_NAME_ERROR);
-  }
-  return name;
 }
 
 const CLASS_NAME_ERROR = "Provided characters are not supported for the field";
@@ -528,7 +487,7 @@ export class SchoolService {
     }
     return {
       name: personName(body.name, "Employee name"),
-      phone: optional(body.phone) ?? "",
+      phone: nepalMobile(body.phone) ?? "",
       joiningDate: isoDate(body.joiningDate, "Date of joining", true) as string,
       staffRole: role as (typeof STAFF_ROLES)[number],
       monthlySalary: money(body.monthlySalary, "Monthly salary", "Employee salary is too much"),
@@ -736,6 +695,36 @@ export class SchoolService {
       .orderBy(asc(classes.name), asc(academicSections.name));
   }
 
+  private async requireFreeClassTeacher(
+    tenantId: string,
+    teacherId: string,
+    classId: string,
+    sectionId: string,
+    exceptId?: string,
+  ) {
+    const filters = [
+      eq(classSectionAssignments.tenantId, tenantId),
+      eq(classSectionAssignments.teacherId, teacherId),
+      or(ne(classSectionAssignments.classId, classId), ne(classSectionAssignments.sectionId, sectionId)),
+    ];
+    if (exceptId) filters.push(ne(classSectionAssignments.id, exceptId));
+    const [taken] = await this.db
+      .select({
+        className: classes.name,
+        sectionName: academicSections.name,
+      })
+      .from(classSectionAssignments)
+      .innerJoin(classes, eq(classes.id, classSectionAssignments.classId))
+      .innerJoin(academicSections, eq(academicSections.id, classSectionAssignments.sectionId))
+      .where(and(...filters))
+      .limit(1);
+    if (taken) {
+      throw new ConflictException(
+        `This teacher has already been assigned as class teacher for ${taken.className} ${taken.sectionName}. Choose another teacher.`,
+      );
+    }
+  }
+
   async saveClassTeacher(tenantId: string, body: Record<string, unknown>, id?: string) {
     const classId = required(body.classId, "Class");
     const sectionId = required(body.sectionId, "Section");
@@ -743,6 +732,7 @@ export class SchoolService {
     await this.requireClass(tenantId, classId);
     await this.requireSection(tenantId, sectionId);
     await this.requireEmployee(tenantId, teacherId);
+    await this.requireFreeClassTeacher(tenantId, teacherId, classId, sectionId, id);
     let row;
     try {
       if (id) {
@@ -766,6 +756,10 @@ export class SchoolService {
       }
     } catch (error) {
       if (error instanceof NotFoundException) throw error;
+      const constraint = uniqueConstraint(error);
+      if (constraint.includes("class_teacher_once")) {
+        this.rethrowUnique(error, "This teacher has already been assigned as class teacher for another class and section");
+      }
       this.rethrowUnique(error, "This class already has a teacher for that section");
     }
     await this.db
@@ -1137,7 +1131,6 @@ export class SchoolService {
       .from(subjects)
       .where(and(eq(subjects.id, subjectId), eq(subjects.tenantId, tenantId)));
     if (!subject) throw new NotFoundException("Subject not found");
-    if (!subject.optional) throw new BadRequestException("That subject is not optional");
     return subject;
   }
 
@@ -1471,6 +1464,16 @@ export class SchoolService {
     const byClass = new Map(rooms.map((room) => [room.name.trim().toLowerCase(), room.id]));
     const familyRows = await this.listFamilies(tenantId);
     const byFamily = new Map(familyRows.map((family) => [family.name.trim().toLowerCase(), family.id]));
+    const categoryRows = await this.db
+      .select({ id: studentCategories.id, name: studentCategories.name })
+      .from(studentCategories)
+      .where(eq(studentCategories.tenantId, tenantId));
+    const byCategory = new Map(categoryRows.map((item) => [item.name.trim().toLowerCase(), item.id]));
+    const formClassId = optional(body.classId);
+    const formSectionId = optional(body.sectionId);
+    const formSession = optional(body.academicSession);
+    const seenRoll = new Set<string>();
+    const seenGuardian = new Set<string>();
     const created: string[] = [];
     const errors: Array<{ row: number; message: string }> = [];
     for (const [index, item] of rows.entries()) {
@@ -1478,20 +1481,45 @@ export class SchoolService {
         errors.push({ row: index + 1, message: "Row is empty." });
         continue;
       }
-      const row = item as Record<string, unknown>;
+      const row = this.normalizeImportRow(item as Record<string, unknown>);
       const className = typeof row.className === "string" ? row.className.trim() : "";
-      const classId = typeof row.classId === "string" && row.classId.trim() ? row.classId.trim() : byClass.get(className.toLowerCase());
+      const classId =
+        formClassId ??
+        (typeof row.classId === "string" && row.classId.trim() ? row.classId.trim() : byClass.get(className.toLowerCase()));
       if (!classId) {
         errors.push({ row: index + 1, message: className ? `Class "${className}" was not found.` : "Class is required." });
         continue;
       }
+      const sectionId = formSectionId ?? optional(row.sectionId);
+      const rollKey = `${classId}:${sectionId ?? ""}:${String(row.rollNo ?? "").trim().toLowerCase()}`;
+      if (row.rollNo && seenRoll.has(rollKey)) {
+        errors.push({ row: index + 1, message: "Duplicate Roll Number in this section was skipped." });
+        continue;
+      }
+      if (row.rollNo) seenRoll.add(rollKey);
+      const guardianKey = `${String(row.guardianEmail ?? "").trim().toLowerCase()}|${String(row.guardianPhone ?? "").trim()}`;
+      if ((row.guardianEmail || row.guardianPhone) && seenGuardian.has(guardianKey)) {
+        errors.push({ row: index + 1, message: "Duplicate Guardian email & Guardian Phone was skipped." });
+        continue;
+      }
+      if (row.guardianEmail || row.guardianPhone) seenGuardian.add(guardianKey);
       const familyName = typeof row.familyName === "string" ? row.familyName.trim() : "";
       const familyId = typeof row.familyId === "string" && row.familyId.trim() ? row.familyId.trim() : familyName ? byFamily.get(familyName.toLowerCase()) : undefined;
+      const categoryName = typeof row.categoryName === "string" ? row.categoryName.trim() : typeof row.category === "string" ? row.category.trim() : "";
+      const categoryId =
+        typeof row.categoryId === "string" && row.categoryId.trim()
+          ? row.categoryId.trim()
+          : categoryName
+            ? byCategory.get(categoryName.toLowerCase())
+            : undefined;
       try {
         const saved = await this.createStudent(tenantId, {
           ...row,
           classId,
+          sectionId: sectionId ?? "",
+          academicSession: formSession ?? row.academicSession,
           familyId: familyId ?? "",
+          categoryId: categoryId ?? "",
           admissionDate: this.importDate(row.admissionDate) ?? row.admissionDate,
           dateOfBirth: this.importDate(row.dateOfBirth) ?? row.dateOfBirth,
         });
@@ -1504,6 +1532,38 @@ export class SchoolService {
       }
     }
     return { created: created.length, errors };
+  }
+
+  private normalizeImportRow(row: Record<string, unknown>) {
+    const firstName = optional(row.firstName) ?? optional(row.first_name);
+    const lastName = optional(row.lastName) ?? optional(row.last_name);
+    const name = optional(row.name) ?? [firstName, lastName].filter(Boolean).join(" ");
+    const genderRaw = String(row.gender ?? "").trim().toLowerCase();
+    const gender = genderRaw === "1" || genderRaw === "m" || genderRaw === "male" ? "male" : genderRaw === "2" || genderRaw === "f" || genderRaw === "female" ? "female" : genderRaw === "3" || genderRaw === "other" || genderRaw === "others" ? "other" : optional(row.gender);
+    const bloodMap: Record<string, string> = { "9": "A+", "10": "O+", "11": "B+", "12": "AB+", "13": "A-", "14": "O-", "15": "B-", "16": "AB-" };
+    const religionMap: Record<string, string> = { "4": "Islam", "5": "Hinduism", "6": "Sikhism", "7": "Buddhism", "8": "Protestantism" };
+    const bloodRaw = String(row.bloodGroup ?? row.blood_group ?? "").trim();
+    const religionRaw = String(row.religion ?? "").trim();
+    const relationRaw = String(row.guardianRelation ?? row.relation ?? "").trim().toUpperCase();
+    const guardianRelation = relationRaw === "F" ? "father" : relationRaw === "M" ? "mother" : relationRaw === "O" ? "other" : optional(row.guardianRelation);
+    return {
+      ...row,
+      firstName,
+      lastName,
+      name,
+      rollNo: optional(row.rollNo) ?? optional(row.roll_no) ?? optional(row.roll),
+      email: optional(row.email) ?? optional(row.emailAddress),
+      smsPhone: optional(row.smsPhone) ?? optional(row.phone) ?? optional(row.phoneNumber),
+      gender,
+      bloodGroup: bloodMap[bloodRaw] ?? optional(row.bloodGroup),
+      religion: religionMap[religionRaw] ?? optional(row.religion),
+      guardianRelation,
+      guardianPhone: optional(row.guardianPhone) ?? optional(row.guardian_phone),
+      guardianEmail: optional(row.guardianEmail) ?? optional(row.guardian_email),
+      fatherName: optional(row.fatherName),
+      fatherMobile: optional(row.fatherMobile) ?? optional(row.fatherPhone),
+      fatherOccupation: optional(row.fatherOccupation),
+    } as Record<string, unknown>;
   }
 
   private importDate(value: unknown) {
@@ -1671,6 +1731,8 @@ export class SchoolService {
         name: students.name,
         fatherName: students.fatherName,
         className: classes.name,
+        sectionName: academicSections.name,
+        categoryName: studentCategories.name,
         discountType: students.discountType,
         discountPercent: students.discountPercent,
         discountAmount: students.discountAmount,
@@ -1685,6 +1747,8 @@ export class SchoolService {
       })
       .from(students)
       .innerJoin(classes, eq(classes.id, students.classId))
+      .leftJoin(academicSections, eq(academicSections.id, students.sectionId))
+      .leftJoin(studentCategories, eq(studentCategories.id, students.categoryId))
       .where(eq(students.tenantId, tenantId))
       .orderBy(asc(students.name));
     const people = rows.map((row) => ({
@@ -1693,6 +1757,8 @@ export class SchoolService {
       name: row.name,
       fatherName: row.fatherName,
       className: row.className || "",
+      sectionName: row.sectionName || "",
+      categoryName: row.categoryName || "",
       discount: discountLabel(row),
       admissionDate: calendarDay(row.admissionDate) ?? "",
       dateOfBirth: calendarDay(row.dateOfBirth),
@@ -1755,9 +1821,16 @@ export class SchoolService {
         registrationNo: students.registrationNo,
         name: students.name,
         admissionDate: students.admissionDate,
+        dateOfBirth: students.dateOfBirth,
+        gender: students.gender,
+        rollNo: students.rollNo,
+        academicSession: students.academicSession,
+        categoryId: students.categoryId,
+        categoryName: studentCategories.name,
         classId: students.classId,
         sectionId: students.sectionId,
         className: classes.name,
+        sectionName: academicSections.name,
         discountPercent: students.discountPercent,
         discountType: students.discountType,
         discountAmount: students.discountAmount,
@@ -1770,8 +1843,10 @@ export class SchoolService {
       })
       .from(students)
       .innerJoin(classes, eq(classes.id, students.classId))
+      .leftJoin(academicSections, eq(academicSections.id, students.sectionId))
+      .leftJoin(studentCategories, eq(studentCategories.id, students.categoryId))
       .where(eq(students.tenantId, tenantId))
-      .orderBy(students.name);
+      .orderBy(asc(students.registrationNo));
   }
 
   async lookupStudents(tenantId: string, q: string) {
@@ -1815,6 +1890,9 @@ export class SchoolService {
         name: students.name,
         classId: students.classId,
         className: classes.name,
+        sectionId: students.sectionId,
+        rollNo: students.rollNo,
+        academicSession: students.academicSession,
       })
       .from(students)
       .innerJoin(classes, eq(classes.id, students.classId))
@@ -1838,40 +1916,50 @@ export class SchoolService {
   }
 
   async promoteStudents(tenantId: string, userId: string, body: Record<string, unknown>) {
-    const targetClassId =
+    const fallbackClassId =
       typeof body.classId === "string" && body.classId.trim()
         ? body.classId.trim()
         : typeof body.targetClassId === "string"
           ? body.targetClassId.trim()
           : "";
-    const fromMoves = Array.isArray(body.moves)
+    const academicSession =
+      typeof body.academicSession === "string" && body.academicSession.trim() ? body.academicSession.trim() : "";
+    const fallbackSectionId = typeof body.sectionId === "string" && body.sectionId.trim() ? body.sectionId.trim() : "";
+    const parsedMoves = Array.isArray(body.moves)
       ? body.moves.flatMap((item) => {
           if (!item || typeof item !== "object") return [];
           const row = item as Record<string, unknown>;
-          return typeof row.studentId === "string" ? [row.studentId] : [];
+          const studentId = typeof row.studentId === "string" ? row.studentId.trim() : "";
+          if (!studentId) return [];
+          const classId = typeof row.classId === "string" && row.classId.trim() ? row.classId.trim() : fallbackClassId;
+          const sectionId = typeof row.sectionId === "string" ? row.sectionId.trim() : fallbackSectionId;
+          return [{ studentId, classId, sectionId }];
         })
       : [];
     const studentIds = [
       ...new Set(
-        (Array.isArray(body.studentIds) ? body.studentIds : fromMoves).filter(
-          (id): id is string => typeof id === "string" && id.trim().length > 0,
-        ),
+        (parsedMoves.length
+          ? parsedMoves.map((row) => row.studentId)
+          : Array.isArray(body.studentIds)
+            ? body.studentIds
+            : []
+        ).filter((id): id is string => typeof id === "string" && id.trim().length > 0),
       ),
     ];
     if (!studentIds.length) throw new BadRequestException("Select students to promote.");
-    if (!targetClassId) throw new BadRequestException("Choose a target class.");
-    const target = await this.db
+    const moveByStudent = new Map(parsedMoves.map((row) => [row.studentId, row]));
+    const rooms = await this.db
       .select({ id: classes.id, name: classes.name })
       .from(classes)
-      .where(and(eq(classes.id, targetClassId), eq(classes.tenantId, tenantId)))
-      .limit(1)
-      .then((rows) => rows[0]);
-    if (!target) throw new BadRequestException("Choose a valid target class.");
+      .where(eq(classes.tenantId, tenantId));
+    const roomById = new Map(rooms.map((row) => [row.id, row]));
 
     const people = await this.db
       .select({
         id: students.id,
         classId: students.classId,
+        sectionId: students.sectionId,
+        academicSession: students.academicSession,
         status: students.status,
         name: students.name,
       })
@@ -1882,24 +1970,45 @@ export class SchoolService {
       throw new BadRequestException("Inactive students are not promoted.");
     }
 
-    const changing = people.filter((student) => student.classId !== targetClassId);
+    const plans = people.map((student) => {
+      const move = moveByStudent.get(student.id);
+      const classId = move?.classId || fallbackClassId;
+      if (!classId || !roomById.has(classId)) throw new BadRequestException("Choose a valid target class.");
+      return {
+        student,
+        classId,
+        sectionId: move?.sectionId || fallbackSectionId || null,
+        className: roomById.get(classId)?.name ?? "",
+      };
+    });
+
+    const changing = plans.filter(
+      (plan) =>
+        plan.student.classId !== plan.classId ||
+        (plan.sectionId && plan.student.sectionId !== plan.sectionId) ||
+        (academicSession && plan.student.academicSession !== academicSession),
+    );
     if (!changing.length) {
-      return { updated: 0, skipped: people.length, targetClass: target.name };
+      return { updated: 0, skipped: people.length, targetClass: plans[0]?.className ?? "" };
     }
 
     await this.db.transaction(async (tx) => {
-      for (const student of changing) {
+      for (const plan of changing) {
         await tx
           .update(students)
-          .set({ classId: targetClassId })
-          .where(and(eq(students.id, student.id), eq(students.tenantId, tenantId)));
-        if (tableReady(studentPromotions)) {
+          .set({
+            classId: plan.classId,
+            sectionId: plan.sectionId,
+            ...(academicSession ? { academicSession } : {}),
+          })
+          .where(and(eq(students.id, plan.student.id), eq(students.tenantId, tenantId)));
+        if (tableReady(studentPromotions) && plan.student.classId !== plan.classId) {
           try {
             await tx.insert(studentPromotions).values({
               tenantId,
-              studentId: student.id,
-              fromClassId: student.classId,
-              toClassId: targetClassId,
+              studentId: plan.student.id,
+              fromClassId: plan.student.classId,
+              toClassId: plan.classId,
               promotedBy: userId,
             });
           } catch (error) {
@@ -1909,10 +2018,11 @@ export class SchoolService {
       }
     });
 
+    const names = [...new Set(changing.map((plan) => plan.className))];
     return {
       updated: changing.length,
       skipped: people.length - changing.length,
-      targetClass: target.name,
+      targetClass: names.join(", "),
     };
   }
 
@@ -2199,13 +2309,7 @@ export class SchoolService {
   }
 
   async getStudent(tenantId: string, id: string) {
-    const [row] = await this.db
-      .select()
-      .from(students)
-      .where(and(eq(students.id, id), eq(students.tenantId, tenantId)))
-      .limit(1);
-    if (!row) throw new NotFoundException("Student not found");
-    return row;
+    return this.publicStudent(await this.loadStudent(tenantId, id));
   }
 
   async listChildren(user: AuthUser) {
@@ -2275,27 +2379,99 @@ export class SchoolService {
     await this.requireClass(tenantId, classId);
     const familyId = optional(body.familyId);
     if (familyId) await this.requireFamily(tenantId, familyId);
+    await this.resolveStudentCategory(tenantId, body.categoryId);
+    const sectionId = await this.resolveStudentSection(tenantId, classId, body.sectionId);
+    await this.ensureUniqueRoll(tenantId, classId, sectionId, optional(body.rollNo));
     try {
-      const [row] = await this.db.insert(students).values({ ...this.studentValues(tenantId, body, classId, familyId), photoUrl: photo(body.photoUrl) ?? null }).returning();
-      return row;
+      const [row] = await this.db
+        .insert(students)
+        .values({ ...this.studentValues(tenantId, body, classId, familyId, sectionId), photoUrl: photo(body.photoUrl) ?? null })
+        .returning();
+      return this.publicStudent(row);
     } catch (error) {
       this.rethrowUnique(error, "This Registration No. Already Exists!");
     }
   }
 
   async updateStudent(tenantId: string, id: string, body: Record<string, unknown>) {
-    const current = await this.getStudent(tenantId, id);
-    const classId = required(body.classId, "Class");
+    const current = await this.loadStudent(tenantId, id);
+    const payload = { ...current, ...body } as Record<string, unknown>;
+    const classId = required(payload.classId, "Class");
     await this.requireClass(tenantId, classId);
-    const familyId = optional(body.familyId);
+    const familyId = optional(payload.familyId);
     if (familyId) await this.requireFamily(tenantId, familyId);
-    const values = this.studentValues(tenantId, body, classId, familyId);
+    await this.resolveStudentCategory(tenantId, payload.categoryId);
+    const sectionId = await this.resolveStudentSection(tenantId, classId, payload.sectionId);
+    await this.ensureUniqueRoll(tenantId, classId, sectionId, optional(payload.rollNo), id);
+    const values = this.studentValues(tenantId, payload, classId, familyId, sectionId);
     const [row] = await this.db
       .update(students)
       .set({ ...values, registrationNo: current.registrationNo, tenantId, ...(photo(body.photoUrl) !== undefined ? { photoUrl: photo(body.photoUrl) } : {}) })
       .where(and(eq(students.id, id), eq(students.tenantId, tenantId)))
       .returning();
+    return this.publicStudent(row);
+  }
+
+  private async loadStudent(tenantId: string, id: string) {
+    const [row] = await this.db
+      .select()
+      .from(students)
+      .where(and(eq(students.id, id), eq(students.tenantId, tenantId)))
+      .limit(1);
+    if (!row) throw new NotFoundException("Student not found");
     return row;
+  }
+
+  private publicStudent<T extends { portalPasswordHash?: string | null }>(row: T) {
+    const { portalPasswordHash: _secret, ...safe } = row;
+    return safe;
+  }
+
+  private async resolveStudentCategory(tenantId: string, value: unknown) {
+    const categoryId = optional(value);
+    if (!categoryId) return null;
+    const [row] = await this.db
+      .select({ id: studentCategories.id })
+      .from(studentCategories)
+      .where(and(eq(studentCategories.id, categoryId), eq(studentCategories.tenantId, tenantId)))
+      .limit(1);
+    if (!row) throw new BadRequestException("Choose a valid student category.");
+    return categoryId;
+  }
+
+  private async resolveStudentSection(tenantId: string, classId: string, value: unknown) {
+    const sectionId = optional(value);
+    if (!sectionId) return null;
+    const [link] = await this.db
+      .select({ id: classSectionAssignments.id })
+      .from(classSectionAssignments)
+      .where(
+        and(
+          eq(classSectionAssignments.tenantId, tenantId),
+          eq(classSectionAssignments.classId, classId),
+          eq(classSectionAssignments.sectionId, sectionId),
+        ),
+      )
+      .limit(1);
+    if (!link) throw new BadRequestException("Section is not linked to this class");
+    return sectionId;
+  }
+
+  private async ensureUniqueRoll(tenantId: string, classId: string, sectionId: string | null, rollNo: string | null, exceptId?: string) {
+    if (!rollNo || !sectionId) return;
+    const [dup] = await this.db
+      .select({ id: students.id })
+      .from(students)
+      .where(
+        and(
+          eq(students.tenantId, tenantId),
+          eq(students.classId, classId),
+          eq(students.sectionId, sectionId),
+          eq(students.rollNo, rollNo),
+        ),
+      )
+      .limit(1);
+    if (dup && dup.id !== exceptId) throw new BadRequestException("This roll number is already used in the section.");
   }
 
   async deleteStudent(tenantId: string, id: string) {
@@ -2304,10 +2480,10 @@ export class SchoolService {
     return { ok: true };
   }
 
-  private studentValues(tenantId: string, body: Record<string, unknown>, classId: string, familyId: string | null) {
+  private studentValues(tenantId: string, body: Record<string, unknown>, classId: string, familyId: string | null, sectionId: string | null) {
     const discountType = body.discountType === "fixed" ? "fixed" : body.discountType === "percent" || body.discountType === undefined || body.discountType === "" ? "percent" : null;
     if (!discountType) throw new BadRequestException("Choose a discount type");
-    const discountRaw = String(body.discountPercent ?? "").trim();
+    const discountRaw = String(body.discountPercent ?? "0").trim() || "0";
     if (!/^\d+(?:\.\d{1,2})?$/.test(discountRaw)) {
       throw new BadRequestException("Discount percent must be between 0 and 100");
     }
@@ -2320,9 +2496,14 @@ export class SchoolService {
     const reason = String(body.discountReason ?? "").trim();
     if (discountType === "fixed" && !reason) throw new BadRequestException("Enter a discount reason");
     const gender = optional(body.gender);
-    if (gender && gender !== "male" && gender !== "female") {
-      throw new BadRequestException("Gender must be male or female");
+    if (gender && gender !== "male" && gender !== "female" && gender !== "other") {
+      throw new BadRequestException("Gender must be male, female, or other");
     }
+    const firstName = optional(body.firstName);
+    const lastName = optional(body.lastName);
+    const name = optional(body.name) ?? [firstName, lastName].filter(Boolean).join(" ");
+    if (!name) throw new BadRequestException("Student name is required");
+    const extra = this.admissionExtra(body.extra);
     const bloodGroup = optional(body.bloodGroup);
     const bloodGroups = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"];
     if (bloodGroup && !bloodGroups.includes(bloodGroup)) {
@@ -2332,19 +2513,32 @@ export class SchoolService {
     if (orphan && orphan !== "yes" && orphan !== "no") throw new BadRequestException("Orphan must be yes or no");
     const osc = optional(body.osc);
     if (osc && osc !== "yes" && osc !== "no") throw new BadRequestException("OSC must be yes or no");
+    const categoryId = optional(body.categoryId);
     return {
       tenantId,
       registrationNo: required(body.registrationNo, "Registration number"),
-      name: required(body.name, "Student name"),
+      name,
+      firstName,
+      lastName,
+      rollNo: optional(body.rollNo),
+      email: optional(body.email),
+      academicSession: optional(body.academicSession),
+      guardianRelation: optional(body.guardianRelation),
+      guardianName: optional(body.guardianName),
+      guardianPhone: nepalMobile(body.guardianPhone, "Guardian phone"),
+      guardianEmail: optional(body.guardianEmail),
+      extra,
       admissionDate: required(body.admissionDate, "Admission date"),
       classId,
+      sectionId,
+      categoryId,
       familyId,
       discountPercent: discount.toFixed(2),
       discountType,
       discountAmount: discountType === "fixed" ? fixed.toFixed(2) : "0.00",
       discountReason: discountType === "fixed" ? reason : "",
       status: body.status === "inactive" ? ("inactive" as const) : ("active" as const),
-      smsPhone: optional(body.smsPhone),
+      smsPhone: nepalMobile(body.smsPhone),
       dateOfBirth: optional(body.dateOfBirth),
       gender,
       identificationMark: optional(body.identificationMark),
@@ -2363,17 +2557,69 @@ export class SchoolService {
       fatherName: optional(body.fatherName),
       fatherEducation: optional(body.fatherEducation),
       fatherNationalId: optional(body.fatherNationalId),
-      fatherMobile: optional(body.fatherMobile),
+      fatherMobile: nepalMobile(body.fatherMobile, "Father phone"),
       fatherOccupation: optional(body.fatherOccupation),
       fatherProfession: optional(body.fatherProfession),
       fatherIncome: optional(body.fatherIncome),
       motherName: optional(body.motherName),
       motherEducation: optional(body.motherEducation),
       motherNationalId: optional(body.motherNationalId),
-      motherMobile: optional(body.motherMobile),
+      motherMobile: nepalMobile(body.motherMobile, "Mother phone"),
       motherOccupation: optional(body.motherOccupation),
       motherProfession: optional(body.motherProfession),
       motherIncome: optional(body.motherIncome),
+    };
+  }
+
+  private admissionExtra(value: unknown): StudentAdmissionExtra {
+    const source = typeof value === "string" ? (() => {
+      try {
+        return JSON.parse(value) as unknown;
+      } catch {
+        return {};
+      }
+    })() : value;
+    if (!source || typeof source !== "object" || Array.isArray(source)) return {};
+    const row = source as Record<string, unknown>;
+    const text = (key: string) => (typeof row[key] === "string" ? row[key].trim() : "");
+    const parents = Array.isArray(row.parents)
+      ? row.parents
+          .filter((item): item is Record<string, unknown> => !!item && typeof item === "object")
+          .map((item) => ({
+            name: String(item.name ?? "").trim(),
+            occupation: String(item.occupation ?? "").trim(),
+            phone: nepalMobile(item.phone, "Parent phone") ?? "",
+          }))
+          .filter((item) => item.name || item.phone)
+      : [];
+    const documents = Array.isArray(row.documents)
+      ? row.documents
+          .filter((item): item is Record<string, unknown> => !!item && typeof item === "object")
+          .map((item) => ({
+            name: String(item.name ?? "").trim() || "document",
+            dataUrl: String(item.dataUrl ?? "").trim(),
+          }))
+          .filter((item) => item.dataUrl.startsWith("data:") && item.dataUrl.length < 2_000_000)
+          .slice(0, 8)
+      : [];
+    const custom = Array.isArray(row.custom)
+      ? row.custom
+          .filter((item): item is Record<string, unknown> => !!item && typeof item === "object")
+          .map((item) => ({
+            label: String(item.label ?? "").trim(),
+            value: String(item.value ?? "").trim(),
+          }))
+          .filter((item) => item.label)
+          .slice(0, 20)
+      : [];
+    return {
+      bankName: text("bankName") || undefined,
+      bankAccount: text("bankAccount") || undefined,
+      bankHolder: text("bankHolder") || undefined,
+      documentNotes: text("documentNotes") || undefined,
+      parents: parents.length ? parents : undefined,
+      documents: documents.length ? documents : undefined,
+      custom: custom.length ? custom : undefined,
     };
   }
 
@@ -2492,13 +2738,13 @@ export class SchoolService {
       tenantId,
       code: await this.nextFamilyCode(tenantId),
       name: required(body.name, "Family name"),
-      phone: optional(body.phone) ?? optional(body.guardianPhone),
+      phone: nepalMobile(body.phone ?? body.guardianPhone, "Primary contact"),
       guardianName: optional(body.guardianName),
       address: optional(body.address),
       fatherName: optional(body.fatherName),
-      fatherPhone: optional(body.fatherPhone),
+      fatherPhone: nepalMobile(body.fatherPhone, "Father phone"),
       motherName: optional(body.motherName),
-      motherPhone: optional(body.motherPhone),
+      motherPhone: nepalMobile(body.motherPhone, "Mother phone"),
       status: "active" as const,
     };
   }
@@ -2515,13 +2761,13 @@ export class SchoolService {
       motherPhone?: string | null;
     } = {};
     if (body.name !== undefined) patch.name = required(body.name, "Family name");
-    if (body.phone !== undefined || body.guardianPhone !== undefined) patch.phone = optional(body.phone ?? body.guardianPhone);
+    if (body.phone !== undefined || body.guardianPhone !== undefined) patch.phone = nepalMobile(body.phone ?? body.guardianPhone, "Primary contact");
     if (body.guardianName !== undefined) patch.guardianName = optional(body.guardianName);
     if (body.address !== undefined) patch.address = optional(body.address);
     if (body.fatherName !== undefined) patch.fatherName = optional(body.fatherName);
-    if (body.fatherPhone !== undefined) patch.fatherPhone = optional(body.fatherPhone);
+    if (body.fatherPhone !== undefined) patch.fatherPhone = nepalMobile(body.fatherPhone, "Father phone");
     if (body.motherName !== undefined) patch.motherName = optional(body.motherName);
-    if (body.motherPhone !== undefined) patch.motherPhone = optional(body.motherPhone);
+    if (body.motherPhone !== undefined) patch.motherPhone = nepalMobile(body.motherPhone, "Mother phone");
     return patch;
   }
 
@@ -2536,10 +2782,10 @@ export class SchoolService {
       rows.push({ name, phone, relation, isPrimary: rows.length === 0 ? true : isPrimary });
     };
     const guardianName = optional(body.guardianName) ?? family.guardianName;
-    const phone = optional(body.phone) ?? optional(body.guardianPhone) ?? family.phone;
+    const phone = nepalMobile(body.phone ?? body.guardianPhone) ?? family.phone;
     push(guardianName, phone, "guardian", true);
-    push(optional(body.fatherName) ?? family.fatherName, optional(body.fatherPhone) ?? family.fatherPhone, "father", rows.length === 0);
-    push(optional(body.motherName) ?? family.motherName, optional(body.motherPhone) ?? family.motherPhone, "mother", rows.length === 0);
+    push(optional(body.fatherName) ?? family.fatherName, nepalMobile(body.fatherPhone) ?? family.fatherPhone, "father", rows.length === 0);
+    push(optional(body.motherName) ?? family.motherName, nepalMobile(body.motherPhone) ?? family.motherPhone, "mother", rows.length === 0);
     const extra = Array.isArray(body.guardians) ? body.guardians : [];
     for (const item of extra) {
       if (!item || typeof item !== "object") continue;
@@ -2547,7 +2793,7 @@ export class SchoolService {
       const name = optional(row.name);
       if (!name) continue;
       const relation = optional(row.relation) || "guardian";
-      push(name, optional(row.phone), relation, row.isPrimary === true);
+      push(name, nepalMobile(row.phone, "Guardian phone"), relation, row.isPrimary === true);
     }
     if (rows.length && !rows.some((row) => row.isPrimary)) rows[0].isPrimary = true;
     return rows;
@@ -2596,4 +2842,10 @@ export class SchoolService {
     }
     throw error;
   }
+}
+
+function uniqueConstraint(error: unknown) {
+  const name = (value: unknown) =>
+    typeof value === "object" && value && "constraint" in value ? String((value as { constraint?: string }).constraint ?? "") : "";
+  return `${name(error)} ${name((error as { cause?: unknown })?.cause)}`.toLowerCase();
 }

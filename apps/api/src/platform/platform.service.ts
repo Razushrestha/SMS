@@ -17,6 +17,7 @@ import {
 } from "@nepatronix/db";
 import { and, count, desc, eq, ne, sql } from "drizzle-orm";
 import { randomBytes } from "crypto";
+import { nepalMobileRequired } from "../common/phone";
 import { AuditService, type Actor } from "../audit/audit.service";
 import { DB } from "../db/db.module";
 import { hashPassword, hashToken } from "../auth/session";
@@ -332,7 +333,7 @@ export class PlatformService implements OnModuleInit {
   async createSchool(body: Record<string, unknown>, actor: Actor) {
     const instituteName = this.required(body.instituteName, "Institute name");
     const targetLine = this.required(body.targetLine, "Target line");
-    const phone = this.required(body.phone, "Phone");
+    const phone = nepalMobileRequired(body.phone);
     const address = this.required(body.address, "Address");
     const country = this.required(body.country, "Country");
     const adminName = this.required(body.adminName, "Admin name");

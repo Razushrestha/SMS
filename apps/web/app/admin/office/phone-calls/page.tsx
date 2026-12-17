@@ -4,6 +4,9 @@ import Link from "next/link";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { control } from "@/components/auth-card";
 import { api } from "@/lib/api";
+import { PhoneInput } from "@/components/phone-input";
+import { phoneDigits, phoneSaveErrorRequired } from "@/lib/phone";
+import { nameSaveError } from "@/lib/person-name";
 import { today } from "@/lib/dates";
 
 type Call = {
@@ -64,6 +67,8 @@ export default function PhoneCallLogPage() {
   const [page, setPage] = useState(1);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [phoneHint, setPhoneHint] = useState("");
+  const [nameHint, setNameHint] = useState("");
   const [sortKey, setSortKey] = useState<SortKey>("callDate");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const [colsOpen, setColsOpen] = useState(false);
@@ -137,11 +142,27 @@ export default function PhoneCallLogPage() {
     event.preventDefault();
     setBusy(true);
     setError("");
+    const nameError = nameHint || nameSaveError(form.name);
+    if (nameError) {
+      setBusy(false);
+      setError(nameError);
+      setNameHint(nameError);
+      return;
+    }
+    const phoneError = phoneSaveErrorRequired(form.phone, phoneHint);
+    if (phoneError) {
+      setBusy(false);
+      setError(phoneError);
+      setPhoneHint(phoneError);
+      return;
+    }
     try {
       if (editing) await api(`/office/phone-calls/${editing.id}`, { method: "PATCH", body: JSON.stringify(form) });
       else await api("/office/phone-calls", { method: "POST", body: JSON.stringify(form) });
       await load();
       setEditing(null);
+      setPhoneHint("");
+      setNameHint("");
       setForm({ ...emptyForm, callDate: today(), followUpDate: today() });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save the phone call.");
@@ -156,9 +177,11 @@ export default function PhoneCallLogPage() {
     try {
       if (action === "edit") {
         setEditing(row);
+        setPhoneHint("");
+        setNameHint(nameSaveError(row.name ?? ""));
         setForm({
           name: row.name ?? "",
-          phone: row.phone,
+          phone: phoneDigits(row.phone),
           callDate: row.callDate?.slice(0, 10) || today(),
           followUpDate: row.followUpDate?.slice(0, 10) || today(),
           duration: row.duration ?? "",
@@ -191,15 +214,29 @@ export default function PhoneCallLogPage() {
       </div>
       {error ? <p className="esk-login-error">{error}</p> : null}
       <div className="vb-layout">
-        <form className="vb-form aq-card" onSubmit={onSave}>
+        <form className="vb-form aq-card" noValidate onSubmit={onSave}>
           <h2>{editing ? "Edit Phone Call" : "Add Phone Call"}</h2>
           <label>
             <span className="vb-label">Name</span>
-            <input className={control} value={form.name} onChange={(event) => pick("name", event.target.value)} />
+            <input
+              className={control}
+              value={form.name}
+              maxLength={80}
+              autoComplete="name"
+              placeholder="Caller name"
+              title="Letters, spaces, hyphens, and apostrophes only"
+              aria-invalid={nameHint ? true : undefined}
+              onChange={(event) => {
+                const value = event.target.value;
+                setNameHint(nameSaveError(value));
+                pick("name", value);
+              }}
+            />
+            {nameHint ? <span className="aq-field-warn">{nameHint}</span> : null}
           </label>
           <label>
             <span className="vb-label">Phone <i>*</i></span>
-            <input className={control} value={form.phone} onChange={(event) => pick("phone", event.target.value)} required />
+            <PhoneInput required value={form.phone} hint={phoneHint} onHint={setPhoneHint} onChange={(value) => pick("phone", value)} />
           </label>
           <label>
             <span className="vb-label">Date</span>

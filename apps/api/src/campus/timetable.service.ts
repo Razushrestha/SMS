@@ -38,11 +38,14 @@ function optionalText(value: unknown) {
   return typeof value === "string" ? value.trim() : "";
 }
 
+const MAX_CLASSROOM_CAPACITY = 200;
+
 function requiredCapacity(value: unknown) {
   const raw = typeof value === "number" ? String(value) : typeof value === "string" ? value.trim() : "";
   if (!raw) throw new BadRequestException("Capacity is required");
   const capacity = Number(raw);
   if (!Number.isInteger(capacity) || capacity < 0) throw new BadRequestException("Capacity must be a whole number");
+  if (capacity > MAX_CLASSROOM_CAPACITY) throw new BadRequestException("Capacity is too high");
   return capacity;
 }
 
@@ -217,6 +220,41 @@ export class TimetableService {
 
   async slots(tenantId: string) {
     return this.slotRows(tenantId);
+  }
+
+  async listClassRoutines(tenantId: string) {
+    const [slotRows, sectionRows] = await Promise.all([
+      this.slotRows(tenantId),
+      this.db
+        .select({ id: academicSections.id, name: academicSections.name })
+        .from(academicSections)
+        .where(eq(academicSections.tenantId, tenantId)),
+    ]);
+    const sectionName = new Map(sectionRows.map((row) => [row.id, row.name.trim()]));
+    const grouped = new Map<
+      string,
+      { classId: string; className: string; sectionId: string; sectionName: string; periodCount: number }
+    >();
+    for (const slot of slotRows) {
+      const key = `${slot.classId}:${slot.sectionId}`;
+      const current = grouped.get(key);
+      if (current) {
+        current.periodCount += 1;
+        continue;
+      }
+      grouped.set(key, {
+        classId: slot.classId,
+        className: slot.className,
+        sectionId: slot.sectionId,
+        sectionName: sectionName.get(slot.sectionId) || "—",
+        periodCount: 1,
+      });
+    }
+    return [...grouped.values()].sort(
+      (left, right) =>
+        left.className.localeCompare(right.className, undefined, { numeric: true }) ||
+        left.sectionName.localeCompare(right.sectionName, undefined, { numeric: true }),
+    );
   }
 
   async addSlot(tenantId: string, body: Record<string, unknown>) {

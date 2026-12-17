@@ -6,6 +6,8 @@ import { useRouter } from "next/navigation";
 import { PageChrome } from "@/components/page-chrome";
 import { api } from "@/lib/api";
 import { MAX_STAFF_PHOTO_BYTES, readPhoto } from "@/lib/photo";
+import { PhoneInput } from "@/components/phone-input";
+import { NAME_WARN, isPersonName } from "@/lib/person-name";
 import { guardianNameLabel, religions, staffRoles } from "@/lib/school";
 
 export type EmployeeRecord = {
@@ -32,32 +34,6 @@ export type EmployeeRecord = {
 };
 
 const BLOOD_GROUPS = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"];
-const PERSON_NAME_ERROR = "Only alphabet letters should be written";
-
-function isAlphabetPersonName(value: string) {
-  const name = value.trim();
-  if (!name) return false;
-  let hasLetter = false;
-  for (const ch of name) {
-    if (ch === " " || ch === "'" || ch === "-") continue;
-    const cp = ch.codePointAt(0) ?? 0;
-    if (cp >= 48 && cp <= 57) return false;
-    if (cp === 0x200d || (cp >= 0xfe00 && cp <= 0xfe0f)) return false;
-    if ((cp >= 0x2600 && cp <= 0x27bf) || (cp >= 0x1f000 && cp <= 0x1ffff)) return false;
-    if ((cp >= 65 && cp <= 90) || (cp >= 97 && cp <= 122)) {
-      hasLetter = true;
-      continue;
-    }
-    if (cp <= 0x7f) return false;
-    if (/^\p{L}$/u.test(ch)) {
-      hasLetter = true;
-      continue;
-    }
-    if (/^\p{M}$/u.test(ch)) continue;
-    return false;
-  }
-  return hasLetter;
-}
 const OPTIONAL_FIELDS = [
   { id: "photoUrl", label: "Picture" },
   { id: "fatherOrHusband", label: "Father or husband" },
@@ -167,10 +143,10 @@ export function EmployeeForm({ employee, readOnly = false }: { employee?: Employ
       setError("Choose whether this is the father or the husband");
       return;
     }
-    if (!isAlphabetPersonName(employeeName) || (fatherName && !isAlphabetPersonName(fatherName))) {
+    if (!isPersonName(employeeName) || (fatherName && !isPersonName(fatherName))) {
       savingRef.current = false;
       setSaving(false);
-      setError(PERSON_NAME_ERROR);
+      setError(NAME_WARN);
       return;
     }
     const salaryRaw = String(body.monthlySalary ?? "").trim();
@@ -250,20 +226,20 @@ export function EmployeeForm({ employee, readOnly = false }: { employee?: Employ
                 placeholder="Name of Employee"
                 autoComplete="name"
                 inputMode="text"
-                aria-invalid={error === PERSON_NAME_ERROR}
+                aria-invalid={error === NAME_WARN}
                 required
                 readOnly={readOnly}
                 onChange={(event) => {
-                  if (!isAlphabetPersonName(event.target.value) && event.target.value.trim()) {
-                    setError(PERSON_NAME_ERROR);
-                  } else if (error === PERSON_NAME_ERROR) {
+                  if (!isPersonName(event.target.value) && event.target.value.trim()) {
+                    setError(NAME_WARN);
+                  } else if (error === NAME_WARN) {
                     setError("");
                   }
                 }}
               />
             </Field>
             <Field label="Mobile no for SMS/WhatsApp">
-              <input name="phone" defaultValue={employee?.phone ?? ""} placeholder="e.g +44xxxxxxxxxx" readOnly={readOnly} />
+              <PhoneInput name="phone" defaultValue={employee?.phone ?? ""} readOnly={readOnly} />
             </Field>
             <Field label="Employee role" required>
               <select name="staffRole" defaultValue={employee?.staffRole ?? ""} required disabled={readOnly}>

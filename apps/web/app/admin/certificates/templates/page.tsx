@@ -4,6 +4,13 @@ import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 import { control } from "@/components/auth-card";
 import { api } from "@/lib/api";
+import {
+  CONDUCT_GRADES,
+  certificateNameError,
+  conductError,
+  conductGrade,
+  duesNoteError,
+} from "@/lib/certificate-fields";
 
 type Template = { id: string; name: string; body: string; conduct: string; duesNote: string };
 
@@ -11,7 +18,7 @@ const blank = {
   id: "",
   name: "",
   body: "This is to certify that {name}. Conduct is {conduct}. {dues}",
-  conduct: "excellent",
+  conduct: "Excellent",
   duesNote: "All dues are cleared.",
 };
 
@@ -20,6 +27,9 @@ export default function CertificateTemplatesPage() {
   const [form, setForm] = useState(blank);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [nameHint, setNameHint] = useState("");
+  const [conductHint, setConductHint] = useState("");
+  const [duesHint, setDuesHint] = useState("");
 
   async function load() {
     setRows(await api<Template[]>("/learning/certificate-templates"));
@@ -33,11 +43,25 @@ export default function CertificateTemplatesPage() {
     event.preventDefault();
     setBusy(true);
     setError("");
+    const nameError = certificateNameError(form.name);
+    const gradeError = conductError(form.conduct);
+    const noteError = duesNoteError(form.duesNote);
+    if (nameError || gradeError || noteError) {
+      setNameHint(nameError);
+      setConductHint(gradeError);
+      setDuesHint(noteError);
+      setError(nameError || gradeError || noteError);
+      setBusy(false);
+      return;
+    }
     try {
-      const body = { name: form.name, body: form.body, conduct: form.conduct, duesNote: form.duesNote };
+      const body = { name: form.name.trim(), body: form.body, conduct: conductGrade(form.conduct), duesNote: form.duesNote.trim() };
       if (form.id) await api(`/learning/certificate-templates/${form.id}`, { method: "PATCH", body: JSON.stringify(body) });
       else await api("/learning/certificate-templates", { method: "POST", body: JSON.stringify(body) });
       setForm(blank);
+      setNameHint("");
+      setConductHint("");
+      setDuesHint("");
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save the template.");
@@ -51,7 +75,12 @@ export default function CertificateTemplatesPage() {
     setError("");
     try {
       await api(`/learning/certificate-templates/${row.id}`, { method: "DELETE" });
-      if (form.id === row.id) setForm(blank);
+      if (form.id === row.id) {
+        setForm(blank);
+        setNameHint("");
+        setConductHint("");
+        setDuesHint("");
+      }
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not delete the template.");
@@ -72,25 +101,67 @@ export default function CertificateTemplatesPage() {
       </div>
       {error ? <p className="esk-login-error">{error}</p> : null}
       <div className="vb-layout">
-        <form className="vb-form aq-card ic-form" onSubmit={save}>
+        <form className="vb-form aq-card ic-form" noValidate onSubmit={save}>
           <h2>{form.id ? "Edit Certificate" : "Add Certificate"}</h2>
           <label>
             <span className="vb-label">
               Name <i>*</i>
             </span>
-            <input className={control} value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} required />
+            <input
+              className={control}
+              value={form.name}
+              maxLength={80}
+              placeholder="Character Certificate"
+              title="Letters, spaces, hyphens, and apostrophes only"
+              aria-invalid={nameHint ? true : undefined}
+              onChange={(event) => {
+                const name = event.target.value;
+                setForm({ ...form, name });
+                setNameHint(certificateNameError(name, false));
+              }}
+            />
+            {nameHint ? <span className="aq-field-warn">{nameHint}</span> : null}
           </label>
           <label>
             <span className="vb-label">
               Conduct <i>*</i>
             </span>
-            <input className={control} value={form.conduct} onChange={(event) => setForm({ ...form, conduct: event.target.value })} required />
+            <select
+              className={control}
+              value={conductGrade(form.conduct)}
+              aria-invalid={conductHint ? true : undefined}
+              onChange={(event) => {
+                setForm({ ...form, conduct: event.target.value });
+                setConductHint(conductError(event.target.value));
+              }}
+            >
+              <option value="">Select conduct</option>
+              {CONDUCT_GRADES.map((grade) => (
+                <option key={grade} value={grade}>
+                  {grade}
+                </option>
+              ))}
+            </select>
+            {conductHint ? <span className="aq-field-warn">{conductHint}</span> : null}
           </label>
           <label>
             <span className="vb-label">
               Dues note <i>*</i>
             </span>
-            <input className={control} value={form.duesNote} onChange={(event) => setForm({ ...form, duesNote: event.target.value })} required />
+            <input
+              className={control}
+              value={form.duesNote}
+              maxLength={160}
+              placeholder="All dues are cleared."
+              title="Write a short sentence"
+              aria-invalid={duesHint ? true : undefined}
+              onChange={(event) => {
+                const duesNote = event.target.value;
+                setForm({ ...form, duesNote });
+                setDuesHint(duesNote.trim() ? duesNoteError(duesNote) : "");
+              }}
+            />
+            {duesHint ? <span className="aq-field-warn">{duesHint}</span> : null}
           </label>
           <label>
             <span className="vb-label">
@@ -151,7 +222,12 @@ export default function CertificateTemplatesPage() {
                           onChange={(event) => {
                             const action = event.target.value;
                             event.currentTarget.value = "";
-                            if (action === "edit") setForm(row);
+                            if (action === "edit") {
+                              setForm({ ...row, conduct: conductGrade(row.conduct) || row.conduct });
+                              setNameHint(certificateNameError(row.name, false));
+                              setConductHint(conductError(row.conduct));
+                              setDuesHint(duesNoteError(row.duesNote, false));
+                            }
                             if (action === "delete") void remove(row);
                           }}
                         >

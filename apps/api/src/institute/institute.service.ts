@@ -1,6 +1,7 @@
 import { BadRequestException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { institutes, schoolPreferences, type Database } from "@nepatronix/db";
 import { eq } from "drizzle-orm";
+import { nepalMobileRequired } from "../common/phone";
 import { DB } from "../db/db.module";
 
 export type InstituteInput = {
@@ -50,7 +51,7 @@ export class InstituteService {
       .set({
         name: input.name.trim(),
         targetLine: input.targetLine.trim(),
-        phone: input.phone.trim(),
+        phone: nepalMobileRequired(input.phone),
         website: input.website?.trim() || null,
         email: input.email?.trim() || null,
         address: input.address.trim(),

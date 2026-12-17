@@ -1,271 +1,344 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
-import { PageChrome } from "@/components/page-chrome";
+import Link from "next/link";
+import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
 
-type Student = { id: string; registrationNo: string; name: string; classId: string; className: string };
-type Classroom = { id: string; name: string };
-type Settings = { pageSize: number };
+type SectionOpt = { id: string; name: string };
+type ClassRow = { id: string; name: string; sections?: SectionOpt[] };
+type Student = {
+  id: string;
+  registrationNo: string;
+  name: string;
+  classId: string;
+  className: string;
+  sectionId: string | null;
+  rollNo?: string | null;
+  academicSession: string | null;
+};
+type Move = { classId: string; sectionId: string };
 
-export default function PromotePage() {
+function academicYears() {
+  const year = new Date().getFullYear();
+  return [year - 1, year, year + 1, year + 2].map((item) => `${item}(Jan-Dec)`);
+}
+
+function nextClassId(rooms: ClassRow[], classId: string) {
+  const index = rooms.findIndex((item) => item.id === classId);
+  if (index < 0 || index === rooms.length - 1) return "";
+  return rooms[index + 1]?.id ?? "";
+}
+
+export default function StudentPromotePage() {
+  const years = useMemo(academicYears, []);
   const [rows, setRows] = useState<Student[]>([]);
-  const [classes, setClasses] = useState<Classroom[]>([]);
-  const [settings, setSettings] = useState<Settings>({ pageSize: 25 });
-  const [nameQuery, setNameQuery] = useState("");
-  const [tableQuery, setTableQuery] = useState("");
+  const [classes, setClasses] = useState<ClassRow[]>([]);
+  const [year, setYear] = useState(years[1] ?? "");
+  const [session, setSession] = useState("");
   const [classId, setClassId] = useState("");
-  const [targetClassId, setTargetClassId] = useState("");
+  const [sectionId, setSectionId] = useState("");
+  const [applied, setApplied] = useState<{ year: string; session: string; classId: string; sectionId: string } | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
-  const [page, setPage] = useState(1);
+  const [moves, setMoves] = useState<Record<string, Move>>({});
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
 
+  const sections = useMemo(() => classes.find((item) => item.id === classId)?.sections ?? [], [classes, classId]);
+
   async function load() {
     const [data, rooms] = await Promise.all([
-      api<{ settings: Settings; rows: Student[] }>("/students/promote"),
-      api<Classroom[]>("/classes"),
+      api<{ rows: Student[] }>("/students/promote"),
+      api<ClassRow[]>("/classes"),
     ]);
-    setSettings({ pageSize: data.settings.pageSize || 25 });
     setRows(data.rows);
     setClasses(rooms);
-    setSelected((current) => current.filter((id) => data.rows.some((row) => row.id === id)));
   }
 
   useEffect(() => {
     load().catch((err: Error) => setError(err.message));
   }, []);
 
-  const filtered = useMemo(() => {
-    const name = nameQuery.trim().toLowerCase();
-    const table = tableQuery.trim().toLowerCase();
+  const visible = useMemo(() => {
+    if (!applied) return [];
     return rows.filter((row) => {
-      if (classId && row.classId !== classId) return false;
-      if (name && !row.name.toLowerCase().includes(name) && !row.registrationNo.toLowerCase().includes(name)) return false;
-      if (table) {
-        const hay = `${row.registrationNo} ${row.name} ${row.className}`.toLowerCase();
-        if (!hay.includes(table)) return false;
-      }
+      if (row.classId !== applied.classId) return false;
+      if (applied.year && row.academicSession && row.academicSession !== applied.year) return false;
+      if (applied.sectionId && row.sectionId && row.sectionId !== applied.sectionId) return false;
       return true;
     });
-  }, [rows, nameQuery, tableQuery, classId]);
+  }, [rows, applied]);
 
-  const pageSize = settings.pageSize;
-  const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
-  const pageRows = filtered.slice((page - 1) * pageSize, page * pageSize);
-  const pageIds = pageRows.map((row) => row.id);
-  const allPageSelected = pageIds.length > 0 && pageIds.every((id) => selected.includes(id));
-
-  useEffect(() => {
-    if (page > pages) setPage(1);
-  }, [page, pages]);
-
-  function resetFilters() {
-    setNameQuery("");
-    setTableQuery("");
-    setClassId("");
-    setPage(1);
+  function search() {
+    setError("");
+    setNote("");
+    if (!year) {
+      setError("Academic year is required.");
+      return;
+    }
+    if (!session) {
+      setError("Promote session is required.");
+      return;
+    }
+    if (!classId) {
+      setError("Current class is required.");
+      return;
+    }
+    if (sections.length && !sectionId) {
+      setError("Section is required.");
+      return;
+    }
+    const nextId = nextClassId(classes, classId);
+    const nextSections = classes.find((item) => item.id === nextId)?.sections ?? [];
+    const found = rows.filter((row) => {
+      if (row.classId !== classId) return false;
+      if (year && row.academicSession && row.academicSession !== year) return false;
+      if (sectionId && row.sectionId && row.sectionId !== sectionId) return false;
+      return true;
+    });
+    setApplied({ year, session, classId, sectionId });
+    setSelected(found.map((row) => row.id));
+    setMoves(
+      Object.fromEntries(
+        found.map((row) => [
+          row.id,
+          {
+            classId: nextId,
+            sectionId: nextSections[0]?.id ?? "",
+          },
+        ]),
+      ),
+    );
   }
 
-  function toggleRow(id: string) {
+  function setMove(id: string, patch: Partial<Move>) {
+    setMoves((current) => {
+      const previous = current[id] ?? { classId: "", sectionId: "" };
+      const next = { ...previous, ...patch };
+      if (patch.classId !== undefined) {
+        const firstSection = classes.find((item) => item.id === patch.classId)?.sections?.[0]?.id ?? "";
+        next.sectionId = firstSection;
+      }
+      return { ...current, [id]: next };
+    });
+  }
+
+  function toggle(id: string) {
     setSelected((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
   }
 
-  function togglePage(checked: boolean) {
-    setSelected((current) => {
-      if (checked) return [...new Set([...current, ...pageIds])];
-      return current.filter((id) => !pageIds.includes(id));
-    });
+  function toggleAll(checked: boolean) {
+    setSelected(checked ? visible.map((row) => row.id) : []);
   }
 
-  async function persistPageSize(next: number) {
-    const pageSizeNext = [10, 25, 50, 100].includes(next) ? next : 25;
-    setSettings({ pageSize: pageSizeNext });
-    setPage(1);
-    await api("/students/promote/settings", { method: "PATCH", body: JSON.stringify({ pageSize: pageSizeNext }) }).catch(() => undefined);
-  }
-
-  async function promote(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function promote() {
     setError("");
     setNote("");
     if (!selected.length) {
       setError("Select students to promote.");
       return;
     }
-    if (!targetClassId) {
-      setError("Choose a target class.");
+    if (selected.some((id) => !moves[id]?.classId)) {
+      setError("Choose a promote class for each selected student.");
       return;
     }
     setSaving(true);
     try {
       const result = await api<{ updated: number; skipped: number; targetClass: string }>("/students/promote", {
         method: "POST",
-        body: JSON.stringify({ studentIds: selected, classId: targetClassId }),
+        body: JSON.stringify({
+          academicSession: applied?.session,
+          moves: selected.map((id) => ({
+            studentId: id,
+            classId: moves[id].classId,
+            sectionId: moves[id].sectionId,
+          })),
+        }),
       });
       await load();
       setSelected([]);
-      if (!result.updated) {
-        setNote("Those students are already in the target class.");
-      } else {
+      setApplied(null);
+      if (!result.updated) setNote("Those students are already in the target class and session.");
+      else {
         setNote(
           `Promoted ${result.updated} student${result.updated === 1 ? "" : "s"} to ${result.targetClass}${
-            result.skipped ? `. ${result.skipped} already in that class.` : "."
+            result.skipped ? `. ${result.skipped} already there.` : "."
           }`,
         );
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not promote the students");
+      setError(err instanceof Error ? err.message : "Could not promote the students.");
     } finally {
       setSaving(false);
     }
   }
 
+  const allChecked = visible.length > 0 && visible.every((row) => selected.includes(row.id));
+  const currentClassName = classes.find((item) => item.id === applied?.classId)?.name ?? "";
+  const currentSectionName =
+    classes.find((item) => item.id === applied?.classId)?.sections?.find((item) => item.id === applied?.sectionId)?.name ?? "";
+
   return (
-    <PageChrome
-      icon="fa-light fa-graduation-cap"
-      crumbs={[{ label: "Students", href: "/admin/students" }, { label: "Promote Students" }]}
-      actions={
-        <button className="esk-btn-ghost" type="button" onClick={() => void load().catch((err: Error) => setError(err.message))}>
-          <i className="fa-light fa-rotate-right" /> Reload
-        </button>
-      }
-    >
-      {error ? <p className="sl-error">{error}</p> : null}
-      {note ? <p className="sl-note">{note}</p> : null}
+    <section className="ms-page sp-page">
+      <div className="aq-top print:hidden">
+        <h1>Student Promote</h1>
+        <nav className="aq-crumb">
+          <Link href="/admin">Dashboard</Link>
+          <span>|</span>
+          <Link href="/admin/students">Student Info</Link>
+          <span>|</span>
+          <strong>Student Promote</strong>
+        </nav>
+      </div>
+      {error ? <p className="sl-error print:hidden">{error}</p> : null}
+      {note ? <p className="sl-note print:hidden">{note}</p> : null}
 
-      <div className="pr-stat">
-        <span className="pr-stat-icon"><i className="fa-light fa-users" /></span>
-        <div>
-          <strong>{filtered.length}</strong>
-          <span>Displayed Students</span>
+      <article className="sa-card ms-criteria print:hidden">
+        <div className="sa-toolbar">
+          <h2>Select Criteria</h2>
+          <Link className="os-fab" href="/admin" title="Dashboard">
+            <i className="fa-solid fa-house" />
+          </Link>
         </div>
-      </div>
-
-      <div className="pr-filters">
-        <label>
-          Search student
-          <span className="pr-search">
-            <i className="fa-light fa-magnifying-glass" />
-            <input
-              value={nameQuery}
-              placeholder="Type name or reg number..."
-              onChange={(event) => { setNameQuery(event.target.value); setPage(1); }}
-            />
-          </span>
-        </label>
-        <label>
-          Filter by class
-          <select value={classId} onChange={(event) => { setClassId(event.target.value); setPage(1); }}>
-            <option value="">-- Select a class --</option>
-            {classes.map((room) => (
-              <option key={room.id} value={room.id}>{room.name}</option>
-            ))}
-          </select>
-        </label>
-        <button className="pr-reset" type="button" onClick={resetFilters}>
-          <i className="fa-light fa-rotate-right" /> Reset
-        </button>
-      </div>
-
-      <div className="pr-layout">
-        <section className="pr-card">
-          <h1>
-            <span>1</span>
-            All Active Students
-          </h1>
-          <div className="pr-toolbar">
-            <label>
-              Show
-              <select value={pageSize} onChange={(event) => void persistPageSize(Number(event.target.value))}>
-                {[10, 25, 50, 100].map((size) => (
-                  <option key={size} value={size}>{size}</option>
-                ))}
-              </select>
-              entries
-            </label>
-            <input
-              value={tableQuery}
-              placeholder="Search displayed students"
-              onChange={(event) => { setTableQuery(event.target.value); setPage(1); }}
-            />
-          </div>
-          <div className="pr-table-wrap">
-            <table className="pr-table">
-              <thead>
-                <tr>
-                  <th>
-                    <input
-                      type="checkbox"
-                      checked={allPageSelected}
-                      onChange={(event) => togglePage(event.target.checked)}
-                      aria-label="Select displayed students"
-                    />
-                  </th>
-                  <th>Reg #</th>
-                  <th>Student Name</th>
-                  <th>Current Class</th>
-                </tr>
-              </thead>
-              <tbody>
-                {pageRows.length === 0 ? (
-                  <tr>
-                    <td colSpan={4} className="pr-empty">No active students match this filter.</td>
-                  </tr>
-                ) : (
-                  pageRows.map((row) => (
-                    <tr key={row.id} className={selected.includes(row.id) ? "on" : undefined}>
-                      <td>
-                        <input
-                          type="checkbox"
-                          checked={selected.includes(row.id)}
-                          onChange={() => toggleRow(row.id)}
-                          aria-label={`Select ${row.name}`}
-                        />
-                      </td>
-                      <td className="sl-reg">{row.registrationNo}</td>
-                      <td>{row.name}</td>
-                      <td>{row.className}</td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-          <div className="sl-pager">
-            <p>
-              Showing {filtered.length === 0 ? 0 : (page - 1) * pageSize + 1} to {Math.min(page * pageSize, filtered.length)} of {filtered.length} entries
-            </p>
-            <div>
-              <button type="button" disabled={page <= 1} onClick={() => setPage((value) => value - 1)}>Previous</button>
-              <strong>{page}</strong>
-              <button type="button" disabled={page >= pages} onClick={() => setPage((value) => value + 1)}>Next</button>
-            </div>
-          </div>
-        </section>
-
-        <form className="pr-side" onSubmit={promote}>
-          <h2><i className="fa-light fa-layer-group" /> Promote To</h2>
-          <div className="pr-selected">
-            <strong>{selected.length}</strong>
-            <span>Students Selected</span>
-          </div>
-          <label>
-            Target class *
-            <select value={targetClassId} onChange={(event) => setTargetClassId(event.target.value)} required>
-              <option value="">-- Select target class --</option>
-              {classes.map((room) => (
-                <option key={room.id} value={room.id}>{room.name}</option>
+        <div className="sp-filters">
+          <label className="sa-field">
+            <span>Academic Year *</span>
+            <select value={year} onChange={(event) => setYear(event.target.value)}>
+              {years.map((item) => (
+                <option key={item}>{item}</option>
               ))}
             </select>
           </label>
-          <button type="submit" disabled={saving || !selected.length || !targetClassId}>
-            <i className="fa-solid fa-check" /> Promote Selected
+          <label className="sa-field">
+            <span>Promote Session *</span>
+            <select value={session} onChange={(event) => setSession(event.target.value)}>
+              <option value="">Promote Academic Year *</option>
+              {years.map((item) => (
+                <option key={item}>{item}</option>
+              ))}
+            </select>
+          </label>
+          <label className="sa-field">
+            <span>Current Class *</span>
+            <select
+              value={classId}
+              onChange={(event) => {
+                setClassId(event.target.value);
+                setSectionId("");
+              }}
+            >
+              <option value="">Select Class *</option>
+              {classes.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="sa-field">
+            <span>Section *</span>
+            <select value={sectionId} onChange={(event) => setSectionId(event.target.value)}>
+              <option value="">Select Section *</option>
+              {sections.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <div className="ms-search">
+          <button className="sa-save" type="button" onClick={search}>
+            <i className="fa-solid fa-magnifying-glass" /> Search
           </button>
-          <p>This will update the class for selected students across all records.</p>
-        </form>
-      </div>
-    </PageChrome>
+        </div>
+      </article>
+
+      {applied ? (
+        <article className="sa-card att-sheet">
+          <div className="att-sheet-head">
+            <h2>
+              Student Promote
+              <span>
+                | Academic Year : {applied.year}
+                {`, Promote Session : ${applied.session}`}
+                {`, Class : ${currentClassName}`}
+                {currentSectionName ? `, Section : ${currentSectionName}` : ""}
+              </span>
+            </h2>
+          </div>
+          {visible.length === 0 ? (
+            <p className="sm-empty-msg att-empty">No Data Available In Table</p>
+          ) : (
+            <>
+              <div className="esk-table-scroll">
+                <table className="esk-table aq-table vb-table att-table">
+                  <thead>
+                    <tr>
+                      <th>
+                        <input type="checkbox" checked={allChecked} onChange={(event) => toggleAll(event.target.checked)} aria-label="Select all" />
+                      </th>
+                      <th>Admission No</th>
+                      <th>Student Name</th>
+                      <th>Roll Number</th>
+                      <th>Current Class</th>
+                      <th>Promote To Class</th>
+                      <th>Promote To Section</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visible.map((row) => {
+                      const move = moves[row.id] ?? { classId: "", sectionId: "" };
+                      const targetSections = classes.find((item) => item.id === move.classId)?.sections ?? [];
+                      return (
+                        <tr key={row.id}>
+                          <td>
+                            <input
+                              type="checkbox"
+                              checked={selected.includes(row.id)}
+                              onChange={() => toggle(row.id)}
+                              aria-label={`Select ${row.name}`}
+                            />
+                          </td>
+                          <td>{row.registrationNo}</td>
+                          <td>{row.name}</td>
+                          <td>{row.rollNo || "0"}</td>
+                          <td>{row.className}</td>
+                          <td>
+                            <select value={move.classId} onChange={(event) => setMove(row.id, { classId: event.target.value })}>
+                              <option value="">Select Class *</option>
+                              {classes.map((item) => (
+                                <option key={item.id} value={item.id}>
+                                  {item.name}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td>
+                            <select value={move.sectionId} onChange={(event) => setMove(row.id, { sectionId: event.target.value })}>
+                              <option value="">Select Section</option>
+                              {targetSections.map((item) => (
+                                <option key={item.id} value={item.id}>
+                                  {item.name}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <div className="att-save">
+                <button className="sa-save" type="button" disabled={saving} onClick={() => void promote()}>
+                  {saving ? "Promoting…" : "Promote"}
+                </button>
+              </div>
+            </>
+          )}
+        </article>
+      ) : null}
+    </section>
   );
 }

@@ -7,6 +7,7 @@ import { type AuthUser } from "./current-user.decorator";
 import { loadSubscription } from "../plan/subscription";
 import { loginRoles } from "./roles";
 import { currencies, currencyByCode, timezones } from "../common/account-options";
+import { nepalMobileRequired } from "../common/phone";
 import { hashPassword, hashToken, newSessionToken, sessionExpiry, verifyPassword } from "./session";
 
 export type RegisterInput = {
@@ -48,7 +49,7 @@ export class AuthService {
         tenantId: tenant.id,
         name: input.instituteName.trim(),
         targetLine: input.targetLine.trim(),
-        phone: input.phone.trim(),
+        phone: nepalMobileRequired(input.phone),
         address: input.address.trim(),
         country: input.country.trim(),
         website: input.website?.trim() || null,

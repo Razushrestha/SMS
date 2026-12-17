@@ -11,6 +11,7 @@ type SortKey = "name" | "capacity";
 type SortDir = "asc" | "desc";
 
 const PAGE_SIZE = 10;
+const MAX_CLASSROOM_CAPACITY = 200;
 const emptyForm = { name: "", capacity: "" };
 
 export default function ClassRoomPage() {
@@ -77,6 +78,10 @@ export default function ClassRoomPage() {
       setError("Capacity is required.");
       return;
     }
+    if (Number(form.capacity) > MAX_CLASSROOM_CAPACITY) {
+      setError("Capacity is too high");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -139,7 +144,7 @@ export default function ClassRoomPage() {
       </div>
       {error ? <p className="esk-login-error">{error}</p> : null}
       <div className="vb-layout">
-        <form className="vb-form aq-card" onSubmit={(event) => void onSave(event)}>
+        <form className="vb-form aq-card" noValidate onSubmit={(event) => void onSave(event)}>
           <h2>{editing ? "Edit Class Room" : "Add Class Room"}</h2>
           <label>
             <span className="vb-label">
@@ -165,9 +170,16 @@ export default function ClassRoomPage() {
               className={control}
               type="number"
               min={0}
+              max={MAX_CLASSROOM_CAPACITY}
               step={1}
+              inputMode="numeric"
               value={form.capacity}
-              onChange={(event) => setForm((current) => ({ ...current, capacity: event.target.value }))}
+              onChange={(event) => {
+                const next = event.target.value;
+                setForm((current) => ({ ...current, capacity: next }));
+                if (next.trim() && Number(next) > MAX_CLASSROOM_CAPACITY) setError("Capacity is too high");
+                else if (error === "Capacity is too high") setError("");
+              }}
               required
             />
           </label>

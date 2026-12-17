@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from "@nestjs/common";
+import { certificateTitle, conductGrade, duesNote } from "../common/certificate-fields";
 import {
   admissionLetters,
   attendanceRecords,
@@ -89,8 +90,8 @@ To observe the professional code of the school
 To read all school notices and act on them promptly`;
 
 const defaultCertificateTemplate = {
-  name: "leave",
-  conduct: "excellent",
+  name: "Leave",
+  conduct: "Excellent",
   duesNote: "All dues are cleared.",
   body: "This is to certify that {name}, child of {father}, admission number {admissionNumber}, class {className}, born {dateOfBirth}, admitted {admissionDate}, is granted leave on {date} for {reason}. Conduct is {conduct}. {dues}",
 };
@@ -366,8 +367,8 @@ export class LearningService {
       optionalText(body.postedDate) || optionalText(body.date) || new Date().toISOString().slice(0, 10),
       "Date",
     );
-    const classId = availableFor === "student" ? optionalText(body.classId) : null;
-    const sectionId = availableFor === "student" ? optionalText(body.sectionId) : null;
+    const classId = availableFor === "all_classes" ? null : optionalText(body.classId);
+    const sectionId = availableFor === "all_classes" ? null : optionalText(body.sectionId);
     if (availableFor === "student" && !classId) throw new BadRequestException("Class is required");
     if (classId) await this.requireClass(tenantId, classId);
     if (sectionId) await this.requireSection(tenantId, sectionId);
@@ -420,7 +421,21 @@ export class LearningService {
   async listLessons(tenantId: string, classId?: string, subjectId?: string) {
     const filters = [eq(classLessons.tenantId, tenantId)];
     if (classId) filters.push(eq(classLessons.classId, classId));
-    if (subjectId) filters.push(eq(classLessons.subjectId, subjectId));
+    if (subjectId) {
+      const [picked] = await this.db
+        .select({ id: subjects.id, name: subjects.name, classId: subjects.classId })
+        .from(subjects)
+        .where(and(eq(subjects.id, subjectId), eq(subjects.tenantId, tenantId)))
+        .limit(1);
+      const aliases = picked
+        ? await this.db
+            .select({ id: subjects.id })
+            .from(subjects)
+            .where(and(eq(subjects.tenantId, tenantId), eq(subjects.classId, picked.classId), eq(subjects.name, picked.name)))
+        : [];
+      const ids = [...new Set([subjectId, ...aliases.map((row) => row.id)])];
+      filters.push(inArray(classLessons.subjectId, ids));
+    }
     return this.db
       .select({
         id: classLessons.id,
@@ -435,7 +450,7 @@ export class LearningService {
       })
       .from(classLessons)
       .innerJoin(classes, eq(classes.id, classLessons.classId))
-      .innerJoin(subjects, eq(subjects.id, classLessons.subjectId))
+      .leftJoin(subjects, eq(subjects.id, classLessons.subjectId))
       .leftJoin(academicSections, eq(academicSections.id, classLessons.sectionId))
       .where(and(...filters))
       .orderBy(asc(classes.name), asc(subjects.name), asc(classLessons.name));
@@ -530,7 +545,7 @@ export class LearningService {
     await this.requireClassSection(tenantId, classId, sectionId);
     await this.requireSubject(tenantId, subjectId, classId);
     const lesson = await this.requireLesson(tenantId, lessonId);
-    if (lesson.classId !== classId || lesson.subjectId !== subjectId) {
+    if (!(await this.lessonFitsClassSubject(tenantId, lesson, classId, subjectId))) {
       throw new BadRequestException("Lesson is required");
     }
     const names = this.lessonNames(body, "Topic name");
@@ -656,9 +671,10 @@ export class LearningService {
     await this.requireClassSection(tenantId, classId, sectionId);
     await this.requireSubject(tenantId, subjectId, classId);
     const lesson = await this.requireLesson(tenantId, lessonId);
-    if (lesson.classId !== classId || lesson.subjectId !== subjectId) throw new BadRequestException("Lesson is required");
+    if (!(await this.lessonFitsClassSubject(tenantId, lesson, classId, subjectId))) {
+      throw new BadRequestException("Lesson is required");
+    }
     const topicIds = this.topicIdList(body);
-    if (!topicIds.length) throw new BadRequestException("Topic is required");
     const topics = await this.requirePlanTopics(tenantId, topicIds, { classId, sectionId, subjectId, lessonId });
     const values = { teacherId, classId, sectionId, subjectId, lessonId, planDate, lecture, updatedAt: new Date() };
     return this.db.transaction(async (tx) => {
@@ -672,19 +688,21 @@ export class LearningService {
         planId = row.id;
       }
       if (!planId) throw new BadRequestException("Lesson plan is required");
-      await tx.insert(lessonPlanTopics).values(topics.map((topic) => ({ tenantId, planId, topicId: topic.id })));
-      await tx
-        .update(classTopics)
-        .set({ status: "complete", completedDate: planDate, teacherId, updatedAt: new Date() })
-        .where(
-          and(
-            eq(classTopics.tenantId, tenantId),
-            inArray(
-              classTopics.id,
-              topics.map((topic) => topic.id),
+      if (topics.length) {
+        await tx.insert(lessonPlanTopics).values(topics.map((topic) => ({ tenantId, planId, topicId: topic.id })));
+        await tx
+          .update(classTopics)
+          .set({ status: "complete", completedDate: planDate, teacherId, updatedAt: new Date() })
+          .where(
+            and(
+              eq(classTopics.tenantId, tenantId),
+              inArray(
+                classTopics.id,
+                topics.map((topic) => topic.id),
+              ),
             ),
-          ),
-        );
+          );
+      }
       await this.resetOrphanTopics(tx, tenantId);
       return { id: planId };
     });
@@ -1328,8 +1346,8 @@ export class LearningService {
         employeeId,
         reason: required(body.reason, "Reason"),
         certificateDate: dateKey(body.date, "Certificate date"),
-        conduct: required(body.conduct, "Conduct"),
-        duesNote: required(body.duesNote, "Dues note"),
+        conduct: conductGrade(body.conduct),
+        duesNote: duesNote(body.duesNote),
       })
       .returning({ id: certificates.id });
     return row;
@@ -1765,6 +1783,21 @@ export class LearningService {
     throw error;
   }
 
+  private async lessonFitsClassSubject(
+    tenantId: string,
+    lesson: { classId: string; subjectId: string },
+    classId: string,
+    subjectId: string,
+  ) {
+    if (lesson.classId !== classId) return false;
+    if (lesson.subjectId === subjectId) return true;
+    const rows = await this.db
+      .select({ id: subjects.id, name: subjects.name })
+      .from(subjects)
+      .where(and(eq(subjects.tenantId, tenantId), inArray(subjects.id, [lesson.subjectId, subjectId])));
+    return rows.length === 2 && rows[0].name === rows[1].name;
+  }
+
   private async requireLesson(tenantId: string, id: string) {
     const [row] = await this.db
       .select()
@@ -1812,7 +1845,7 @@ export class LearningService {
     ids: string[],
     scope: { classId: string; sectionId: string; subjectId: string; lessonId: string },
   ) {
-    if (!ids.length) throw new BadRequestException("Topic is required");
+    if (!ids.length) return [];
     const rows = await this.db
       .select({ id: classTopics.id })
       .from(classTopics)
@@ -2141,14 +2174,13 @@ export class LearningService {
   }
 
   private templateValues(body: Record<string, unknown>) {
-    const name = required(body.name, "Template name");
     const templateBody = required(body.body, "Template text");
     if (!templateBody.includes("{name}")) throw new BadRequestException("The template text must include {name}");
     return {
-      name,
+      name: certificateTitle(body.name),
       body: templateBody,
-      conduct: required(body.conduct, "Conduct"),
-      duesNote: required(body.duesNote, "Dues note"),
+      conduct: conductGrade(body.conduct),
+      duesNote: duesNote(body.duesNote),
     };
   }
 

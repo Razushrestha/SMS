@@ -24,6 +24,8 @@ export default function OptionalSubjectsPage() {
   const [classId, setClassId] = useState("");
   const [sectionId, setSectionId] = useState("");
   const [subjectId, setSubjectId] = useState("");
+  const [subjectOpen, setSubjectOpen] = useState(false);
+  const [subjectQuery, setSubjectQuery] = useState("");
   const [rows, setRows] = useState<StudentRow[]>([]);
   const [searched, setSearched] = useState(false);
   const [error, setError] = useState("");
@@ -44,22 +46,30 @@ export default function OptionalSubjectsPage() {
       setSubjectId("");
       return;
     }
-    api<Array<{ classSubjectId: string | null; name: string; optional?: boolean }>>(
-      `/assigned-subjects?classId=${classId}&sectionId=${sectionId}`,
-    )
-      .then((assigned) => {
+    Promise.all([
+      api<Array<{ classSubjectId: string | null; name: string }>>(
+        `/assigned-subjects?classId=${encodeURIComponent(classId)}&sectionId=${encodeURIComponent(sectionId)}`,
+      ),
+      api<Subject[]>(`/subjects?classId=${encodeURIComponent(classId)}`),
+    ])
+      .then(([assigned, classSubjects]) => {
+        const byName = new Map(classSubjects.map((item) => [item.name.trim().toLowerCase(), item]));
         const fromSection = assigned
-          .filter((row) => row.optional && row.classSubjectId)
-          .map((row) => ({ id: row.classSubjectId as string, name: row.name, optional: true }));
-        if (fromSection.length) {
-          setSubjects(fromSection);
-          setSubjectId((current) => (fromSection.some((item) => item.id === current) ? current : ""));
-          return;
+          .map((row) => {
+            const match = byName.get(row.name.trim().toLowerCase());
+            const id = row.classSubjectId || match?.id || "";
+            return id ? { id, name: row.name } : null;
+          })
+          .filter((row): row is Subject => Boolean(row));
+        const seen = new Set<string>();
+        const list: Subject[] = [];
+        for (const row of [...classSubjects, ...fromSection]) {
+          if (!row.id || seen.has(row.id)) continue;
+          seen.add(row.id);
+          list.push({ id: row.id, name: row.name });
         }
-        return api<Subject[]>(`/subjects?classId=${classId}&optional=1`).then((list) => {
-          setSubjects(list);
-          setSubjectId((current) => (list.some((item) => item.id === current) ? current : ""));
-        });
+        setSubjects(list);
+        setSubjectId((current) => (list.some((item) => item.id === current) ? current : ""));
       })
       .catch((err: Error) => setError(err.message));
   }, [classId, sectionId]);
@@ -70,9 +80,18 @@ export default function OptionalSubjectsPage() {
     setClassId(value);
     setSectionId("");
     setSubjectId("");
+    setSubjectOpen(false);
+    setSubjectQuery("");
     setSearched(false);
     setRows([]);
   }
+
+  const selectedSubject = subjects.find((row) => row.id === subjectId);
+  const subjectChoices = useMemo(() => {
+    const needle = subjectQuery.trim().toLowerCase();
+    if (!needle) return subjects;
+    return subjects.filter((row) => row.name.toLowerCase().includes(needle));
+  }, [subjects, subjectQuery]);
 
   async function onSearch(event: FormEvent) {
     event.preventDefault();
@@ -156,7 +175,19 @@ export default function OptionalSubjectsPage() {
             <span className="vb-label">
               Section <i>*</i>
             </span>
-            <select className={control} value={sectionId} onChange={(event) => setSectionId(event.target.value)} required>
+            <select
+              className={control}
+              value={sectionId}
+              onChange={(event) => {
+                setSectionId(event.target.value);
+                setSubjectId("");
+                setSubjectOpen(false);
+                setSubjectQuery("");
+                setSearched(false);
+                setRows([]);
+              }}
+              required
+            >
               <option value="">Select Section *</option>
               {sectionsForClass(classes, classId, sections).map((row) => (
                 <option key={row.id} value={row.id}>
@@ -169,14 +200,49 @@ export default function OptionalSubjectsPage() {
             <span className="vb-label">
               Subject <i>*</i>
             </span>
-            <select className={control} value={subjectId} onChange={(event) => setSubjectId(event.target.value)} required>
-              <option value="">Select Subject *</option>
-              {subjects.map((row) => (
-                <option key={row.id} value={row.id}>
-                  {row.name}
-                </option>
-              ))}
-            </select>
+            <div className="as-search">
+              <button
+                className={`${control} as-search-btn`}
+                type="button"
+                disabled={!classId || !sectionId}
+                onClick={() => setSubjectOpen((open) => !open)}
+              >
+                <span>{selectedSubject?.name || "Select Subject *"}</span>
+                <i className={`fa-solid fa-chevron-${subjectOpen ? "up" : "down"}`} />
+              </button>
+              {subjectOpen ? (
+                <div className="as-search-panel os-subject-panel">
+                  <input
+                    value={subjectQuery}
+                    onChange={(event) => setSubjectQuery(event.target.value)}
+                    placeholder="Search subject..."
+                    autoFocus
+                  />
+                  {subjectChoices.length ? (
+                    subjectChoices.map((row) => (
+                      <button
+                        key={row.id}
+                        className={subjectId === row.id ? "is-on" : undefined}
+                        type="button"
+                        onClick={() => {
+                          setSubjectId(row.id);
+                          setSubjectOpen(false);
+                          setSubjectQuery("");
+                        }}
+                      >
+                        {row.name}
+                      </button>
+                    ))
+                  ) : (
+                    <p className="os-subject-empty">
+                      {subjects.length === 0
+                        ? "No subjects for this class. Assign subjects first."
+                        : "No subject matches that search."}
+                    </p>
+                  )}
+                </div>
+              ) : null}
+            </div>
           </label>
         </div>
         <button className="esk-btn-primary gc-search" type="submit" disabled={busy}>

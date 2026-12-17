@@ -418,7 +418,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                           <span className="esk-nav-icon"><i className={item.icon} /></span>
                           <span>{item.label}</span>
                           {item.badge ? <span className="esk-nav-badge">{item.badge}</span> : null}
-                          <span className="esk-nav-caret"><i className={`fa-light ${open ? "fa-chevron-up" : "fa-chevron-down"}`} /></span>
+                          <span className="esk-nav-caret"><i className={`fa-light ${open ? "fa-chevron-down" : "fa-chevron-right"}`} /></span>
                         </button>
                         {open ? (
                           <ul className="esk-subnav">

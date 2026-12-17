@@ -74,15 +74,63 @@ export async function encodeMaterialFile(file: File) {
     return { error: "jpg, png, jpeg, pdf, doc, docx, mp4, mp3, txt are allowed for upload" };
   }
   if (file.size > MATERIAL_MAX_BYTES) return { error: "File must be 200 KB or smaller." };
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  let binary = "";
-  bytes.forEach((byte) => {
-    binary += String.fromCharCode(byte);
-  });
-  return {
-    fileName: file.name,
-    fileData: `data:${file.type || "application/octet-stream"};base64,${btoa(binary)}`,
-  };
+  const fileData = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.onerror = () => reject(new Error("Could not read the file."));
+    reader.readAsDataURL(file);
+  }).catch(() => "");
+  if (!fileData.startsWith("data:")) return { error: "Could not read the file." };
+  return { fileName: file.name, fileData };
+}
+
+function escapeHtml(value: string) {
+  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+}
+
+function safeDownloadName(value: string) {
+  return value.replace(/[<>:"/\\|?*]+/g, " ").replace(/\s+/g, " ").trim() || "study-material";
+}
+
+export function downloadMaterialDetails(row: MaterialRow) {
+  const type = materialKindLabel(row.kind);
+  const description = row.description?.trim() || "No description was added for this item.";
+  const html = `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>${escapeHtml(row.title)}</title>
+<style>
+  body { font-family: "Segoe UI", Arial, sans-serif; max-width: 720px; margin: 40px auto; color: #1f2937; }
+  p.brand { color: #5b2bd6; font-weight: 700; letter-spacing: 0.04em; }
+  h1 { font-size: 24px; margin: 8px 0 20px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #ece9f6; vertical-align: top; }
+  th { width: 180px; color: #6b7280; font-weight: 600; }
+  h2 { font-size: 15px; color: #5b2bd6; margin: 28px 0 8px; }
+  .desc { white-space: pre-wrap; line-height: 1.55; }
+</style>
+</head>
+<body>
+  <p class="brand">NEPATRONIX SMS</p>
+  <h1>${escapeHtml(row.title)}</h1>
+  <table>
+    <tr><th>Type</th><td>${escapeHtml(type)}</td></tr>
+    <tr><th>Date</th><td>${escapeHtml(materialPrettyDate(row.postedDate))}</td></tr>
+    <tr><th>Available For</th><td>${escapeHtml(materialAudienceLabel(row.availableFor))}</td></tr>
+    <tr><th>Class (Section)</th><td>${escapeHtml(materialClassLabel(row) || "—")}</td></tr>
+    ${row.sourceUrl ? `<tr><th>Source URL</th><td>${escapeHtml(row.sourceUrl)}</td></tr>` : ""}
+  </table>
+  <h2>Details</h2>
+  <div class="desc">${escapeHtml(description)}</div>
+</body>
+</html>`;
+  const link = document.createElement("a");
+  const blob = new Blob([html], { type: "application/msword;charset=utf-8" });
+  link.href = URL.createObjectURL(blob);
+  link.download = `${safeDownloadName(row.title)}.doc`;
+  link.click();
+  URL.revokeObjectURL(link.href);
 }
 
 export async function openMaterialFile(row: MaterialRow) {

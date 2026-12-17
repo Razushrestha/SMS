@@ -11,6 +11,7 @@ import { materialCsv, materialPrettyDate } from "@/lib/study-materials";
 
 type Employee = { id: string; name: string; status: string };
 type Option = { id: string; name: string };
+type LessonOption = Option & { subjectId?: string | null; subjectName?: string | null };
 type TopicOption = { id: string; name: string };
 
 type SortKey = "date" | "class" | "subject" | "lesson" | "status";
@@ -28,8 +29,9 @@ const emptyForm = {
 export default function LessonPlanPage() {
   const [teachers, setTeachers] = useState<Employee[]>([]);
   const [classes, setClasses] = useState<ClassOption[]>([]);
+  const [sections, setSections] = useState<SectionOption[]>([]);
   const [subjects, setSubjects] = useState<Option[]>([]);
-  const [lessons, setLessons] = useState<Option[]>([]);
+  const [lessons, setLessons] = useState<LessonOption[]>([]);
   const [topics, setTopics] = useState<TopicOption[]>([]);
   const [teacherId, setTeacherId] = useState("");
   const [rows, setRows] = useState<LessonPlanRow[]>([]);
@@ -44,36 +46,95 @@ export default function LessonPlanPage() {
   const [busy, setBusy] = useState(false);
   const [menuId, setMenuId] = useState<string | null>(null);
 
-  const sectionOptions = form.classId ? sectionsForClass(classes, form.classId) : [];
+  const sectionOptions = form.classId ? sectionsForClass(classes, form.classId, sections) : [];
+  const selectedSubject = subjects.find((row) => row.id === form.subjectId);
+  const lessonOptions = useMemo(() => {
+    if (!form.subjectId) return [];
+    const name = selectedSubject?.name.trim().toLowerCase();
+    const matched = lessons.filter(
+      (row) => row.subjectId === form.subjectId || Boolean(name && (row.subjectName ?? "").trim().toLowerCase() === name),
+    );
+    const seen = new Set<string>();
+    return matched.filter((row) => {
+      if (!row.id || seen.has(row.id)) return false;
+      seen.add(row.id);
+      return true;
+    });
+  }, [lessons, form.subjectId, selectedSubject]);
+  const canSave = Boolean(teacherId && form.classId && form.sectionId && form.subjectId && form.lessonId && form.planDate);
 
   useEffect(() => {
-    Promise.all([api<Employee[]>("/employees"), api<ClassOption[]>("/classes")])
-      .then(([people, classRows]) => {
+    Promise.all([api<Employee[]>("/employees"), api<ClassOption[]>("/classes"), api<SectionOption[]>("/sections")])
+      .then(([people, classRows, sectionRows]) => {
         setTeachers(activeStaff(people));
         setClasses(classRows.map((row) => ({ ...row, sections: row.sections ?? [] })));
+        setSections(sectionRows);
       })
       .catch((err: Error) => setError(err.message));
   }, []);
+
+  useEffect(() => {
+    if (!teacherId) {
+      setSearched(false);
+      setRows([]);
+      return;
+    }
+    setBusy(true);
+    loadPlans(teacherId)
+      .then(() => {
+        setSearched(true);
+        setError("");
+      })
+      .catch((err: Error) => {
+        setError(err.message);
+        setSearched(false);
+        setRows([]);
+      })
+      .finally(() => setBusy(false));
+  }, [teacherId]);
 
   useEffect(() => {
     if (!form.classId) {
       setSubjects([]);
       return;
     }
-    api<Option[]>(`/subjects?classId=${form.classId}`)
-      .then(setSubjects)
+    const catalog = api<Option[]>(`/subjects?classId=${encodeURIComponent(form.classId)}`);
+    const assigned = form.sectionId
+      ? api<Array<{ classSubjectId: string | null; name: string }>>(
+          `/assigned-subjects?classId=${encodeURIComponent(form.classId)}&sectionId=${encodeURIComponent(form.sectionId)}`,
+        )
+      : Promise.resolve([]);
+    Promise.all([catalog, assigned])
+      .then(([classSubjects, assignedRows]) => {
+        const byName = new Map(classSubjects.map((item) => [item.name.trim().toLowerCase(), item]));
+        const fromSection = assignedRows
+          .map((row) => {
+            const match = byName.get(row.name.trim().toLowerCase());
+            const id = row.classSubjectId || match?.id || "";
+            return id ? { id, name: row.name } : null;
+          })
+          .filter((row): row is Option => Boolean(row));
+        const seen = new Set<string>();
+        const list: Option[] = [];
+        for (const row of [...classSubjects, ...fromSection]) {
+          if (!row.id || seen.has(row.id)) continue;
+          seen.add(row.id);
+          list.push(row);
+        }
+        setSubjects(list);
+      })
       .catch((err: Error) => setError(err.message));
-  }, [form.classId]);
+  }, [form.classId, form.sectionId]);
 
   useEffect(() => {
-    if (!form.classId || !form.subjectId) {
+    if (!form.classId) {
       setLessons([]);
       return;
     }
-    api<Option[]>(`/learning/lessons?classId=${form.classId}&subjectId=${form.subjectId}`)
+    api<LessonOption[]>(`/learning/lessons?classId=${encodeURIComponent(form.classId)}`)
       .then(setLessons)
       .catch((err: Error) => setError(err.message));
-  }, [form.classId, form.subjectId]);
+  }, [form.classId]);
 
   useEffect(() => {
     if (!form.classId || !form.sectionId || !form.subjectId || !form.lessonId) {
@@ -167,7 +228,6 @@ export default function LessonPlanPage() {
     try {
       await loadPlans(teacherId);
       setSearched(true);
-      resetForm();
       setPage(1);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load lesson plans.");
@@ -184,8 +244,8 @@ export default function LessonPlanPage() {
       setError("Teacher is required");
       return;
     }
-    if (!form.topicIds.length) {
-      setError("Topic is required");
+    if (!form.classId || !form.sectionId || !form.subjectId || !form.lessonId || !form.planDate) {
+      setError("Date, class, section, subject, and lesson are required.");
       return;
     }
     setBusy(true);
@@ -355,7 +415,7 @@ export default function LessonPlanPage() {
                 </span>
                 <select className={control} value={form.lessonId} onChange={(event) => pick("lessonId", event.target.value)} required>
                   <option value="">Select Lesson *</option>
-                  {lessons.map((row) => (
+                  {lessonOptions.map((row) => (
                     <option key={row.id} value={row.id}>
                       {row.name}
                     </option>
@@ -370,7 +430,7 @@ export default function LessonPlanPage() {
             <fieldset className="lp-topics">
               <legend className="vb-label">Topic</legend>
               {topics.length === 0 ? (
-                <p className="lp-hint">Add topics for this lesson first, then they appear here.</p>
+                <p className="lp-hint">Topics are optional. Add them under Lesson Plan → Topic if you want to tick them here.</p>
               ) : (
                 <div className="lp-topic-list">
                   {topics.map((row) => (
@@ -382,7 +442,7 @@ export default function LessonPlanPage() {
                 </div>
               )}
             </fieldset>
-            <button className="esk-btn-primary gc-search" type="submit" disabled={busy || !form.topicIds.length}>
+            <button className="esk-btn-primary gc-search" type="submit" disabled={busy || !canSave}>
               <i className="fa-solid fa-check" /> {busy ? "Saving…" : "Save Lesson Plan"}
             </button>
           </form>

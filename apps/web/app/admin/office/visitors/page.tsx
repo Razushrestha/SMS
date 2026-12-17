@@ -3,9 +3,12 @@
 import Link from "next/link";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { control } from "@/components/auth-card";
+import { PhoneInput } from "@/components/phone-input";
 import { api } from "@/lib/api";
 import { setupNames } from "@/lib/office-setup";
 import { today } from "@/lib/dates";
+import { phoneDigits, phoneSaveError } from "@/lib/phone";
+import { VISITOR_ID_HELP, VISITOR_ID_WARN, visitorIdHasInvalid, visitorIdIsValid, visitorIdSaveError, visitorIdValue } from "@/lib/visitor-id";
 
 type Visitor = {
   id: string;
@@ -93,6 +96,8 @@ export default function VisitorBookPage() {
   const [page, setPage] = useState(1);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [phoneHint, setPhoneHint] = useState("");
+  const [idHint, setIdHint] = useState("");
   const [sortKey, setSortKey] = useState<SortKey>("visitDate");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const [colsOpen, setColsOpen] = useState(false);
@@ -129,6 +134,12 @@ export default function VisitorBookPage() {
 
   function pick<K extends keyof typeof emptyForm>(key: K, value: string) {
     setForm((current) => ({ ...current, [key]: value }));
+  }
+
+  function pickId(value: string) {
+    const next = visitorIdValue(value);
+    setIdHint(visitorIdHasInvalid(value) || (next && !visitorIdIsValid(next)) ? VISITOR_ID_WARN : "");
+    setForm((current) => ({ ...current, idNumber: next }));
   }
 
   function toggleSort(key: SortKey) {
@@ -193,12 +204,28 @@ export default function VisitorBookPage() {
     event.preventDefault();
     setBusy(true);
     setError("");
+    const phoneError = phoneSaveError(form.phone, phoneHint);
+    if (phoneError) {
+      setBusy(false);
+      setError(phoneError);
+      setPhoneHint(phoneError);
+      return;
+    }
+    const idError = visitorIdSaveError(form.idNumber, idHint);
+    if (idError) {
+      setBusy(false);
+      setError(idError);
+      setIdHint(idError);
+      return;
+    }
     try {
       const body = { ...form, personCount: Number(form.personCount) };
       if (editing) await api(`/office/visitors/${editing.id}`, { method: "PATCH", body: JSON.stringify(body) });
       else await api("/office/visitors", { method: "POST", body: JSON.stringify(body) });
       await load();
       setEditing(null);
+      setPhoneHint("");
+      setIdHint("");
       setForm({ ...emptyForm, visitDate: today() });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save the visitor.");
@@ -213,11 +240,14 @@ export default function VisitorBookPage() {
     try {
       if (action === "edit") {
         setEditing(row);
+        setPhoneHint("");
+        const idNumber = visitorIdValue(row.idNumber);
+        setIdHint(idNumber && !visitorIdIsValid(idNumber) ? VISITOR_ID_WARN : "");
         setForm({
           purpose: row.purpose,
           name: row.name,
-          phone: row.phone ?? "",
-          idNumber: row.idNumber,
+          phone: phoneDigits(row.phone ?? ""),
+          idNumber,
           personCount: String(row.personCount),
           visitDate: row.visitDate.slice(0, 10),
           inTime: row.inTime,
@@ -281,11 +311,23 @@ export default function VisitorBookPage() {
           </label>
           <label>
             <span className="vb-label">Phone</span>
-            <input className={control} value={form.phone} onChange={(event) => pick("phone", event.target.value)} placeholder="Phone" />
+            <PhoneInput value={form.phone} hint={phoneHint} onHint={setPhoneHint} onChange={(value) => pick("phone", value)} />
           </label>
           <label>
             <span className="vb-label">ID <i>*</i></span>
-            <input className={control} value={form.idNumber} onChange={(event) => pick("idNumber", event.target.value)} placeholder="Id" required />
+            <input
+              className={control}
+              value={form.idNumber}
+              onChange={(event) => pickId(event.target.value)}
+              placeholder="12-01-75-12345"
+              maxLength={20}
+              autoComplete="off"
+              spellCheck={false}
+              title={VISITOR_ID_HELP}
+              aria-invalid={idHint ? true : undefined}
+              required
+            />
+            {idHint ? <span className="aq-field-warn">{idHint}</span> : <span className="vb-field-hint">{VISITOR_ID_HELP}</span>}
           </label>
           <label>
             <span className="vb-label">No of person <i>*</i></span>

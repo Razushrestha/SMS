@@ -56,6 +56,14 @@ export default function AssignClassTeacherPage() {
   }, []);
 
   const sectionOptions = sectionsForClass(classes, form.classId, sections);
+  const teacherHomeroom = useMemo(() => {
+    const map = new Map<string, Assignment>();
+    for (const row of rows) {
+      if (editing?.id === row.id) continue;
+      map.set(row.teacherId, row);
+    }
+    return map;
+  }, [rows, editing]);
 
   const filtered = useMemo(() => {
     const needle = quick.trim().toLowerCase();
@@ -99,6 +107,14 @@ export default function AssignClassTeacherPage() {
     event?.preventDefault();
     if (!form.classId || !form.sectionId || !form.teacherId) {
       setError("Class, section, and teacher are required.");
+      return;
+    }
+    const taken = teacherHomeroom.get(form.teacherId);
+    if (taken && (taken.classId !== form.classId || taken.sectionId !== form.sectionId)) {
+      const teacherName = teachers.find((person) => person.id === form.teacherId)?.name || "This teacher";
+      setError(
+        `${teacherName} has already been assigned as class teacher for ${taken.className} ${taken.sectionName.trim()}. Choose another teacher.`,
+      );
       return;
     }
     setBusy(true);
@@ -185,8 +201,14 @@ export default function AssignClassTeacherPage() {
             <span className="vb-label">
               Section <i>*</i>
             </span>
-            <select className={control} value={form.sectionId} onChange={(event) => pick("sectionId", event.target.value)} required>
-              <option value="">Select Section *</option>
+            <select
+              className={control}
+              value={form.sectionId}
+              onChange={(event) => pick("sectionId", event.target.value)}
+              disabled={!form.classId}
+              required
+            >
+              <option value="">{form.classId ? "Select Section *" : "Select Class first"}</option>
               {sectionOptions.map((row) => (
                 <option key={row.id} value={row.id}>
                   {row.name}
@@ -202,18 +224,29 @@ export default function AssignClassTeacherPage() {
               <p className="cl-section-empty">Add an employee first.</p>
             ) : (
               <div className="vb-radios ct-teachers">
-                {teachers.map((person) => (
-                  <label key={person.id}>
-                    <input
-                      type="radio"
-                      name="teacher"
-                      checked={form.teacherId === person.id}
-                      onChange={() => pick("teacherId", person.id)}
-                      required
-                    />
-                    {person.name}
-                  </label>
-                ))}
+                {teachers.map((person) => {
+                  const taken = teacherHomeroom.get(person.id);
+                  return (
+                    <label key={person.id} className={taken ? "ct-taken" : undefined}>
+                      <input
+                        type="radio"
+                        name="teacher"
+                        checked={form.teacherId === person.id}
+                        onChange={() => pick("teacherId", person.id)}
+                        required
+                      />
+                      <span>
+                        {person.name}
+                        {taken ? (
+                          <small>
+                            {" "}
+                            (class teacher of {taken.className} {taken.sectionName.trim()})
+                          </small>
+                        ) : null}
+                      </span>
+                    </label>
+                  );
+                })}
               </div>
             )}
           </fieldset>

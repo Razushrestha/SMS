@@ -4,6 +4,7 @@ import Link from "next/link";
 import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Field, control } from "@/components/auth-card";
+import { PhoneInput } from "@/components/phone-input";
 import { api } from "@/lib/api";
 
 type Invite = { to: string; subject: string; body: string; mailto: string };
@@ -69,7 +70,7 @@ export default function PlatformNewSchoolPage() {
             <input className={control} name="targetLine" required defaultValue="Quality education for every child" />
           </Field>
           <Field label="Phone">
-            <input className={control} name="phone" required />
+            <PhoneInput name="phone" required />
           </Field>
           <Field label="Country">
             <input className={control} name="country" required defaultValue="Nepal" />

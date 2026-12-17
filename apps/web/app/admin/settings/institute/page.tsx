@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { PageChrome } from "@/components/page-chrome";
+import { PhoneInput } from "@/components/phone-input";
 import { api, type Institute } from "@/lib/api";
 
 const countries = [
@@ -203,7 +204,7 @@ export default function InstitutePage() {
               <span className="ip-label">
                 Phone number <em>*</em>
               </span>
-              <input className="ip-input" name="phone" defaultValue={institute.phone} required placeholder="Phone No" />
+              <PhoneInput className="ip-input" name="phone" defaultValue={institute.phone} required />
             </label>
 
             <label className="ip-field">

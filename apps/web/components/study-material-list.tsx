@@ -10,6 +10,7 @@ import {
   materialCsv,
   materialKindLabel,
   materialPrettyDate,
+  downloadMaterialDetails,
   openMaterialFile,
   type MaterialKind,
   type MaterialRow,
@@ -76,6 +77,10 @@ export function StudyMaterialList({
   async function downloadItem(row: MaterialRow) {
     setMenuId(null);
     try {
+      if (kind === "assignments" || kind === "syllabus") {
+        downloadMaterialDetails(row);
+        return;
+      }
       await openMaterialFile(row);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not download the file.");

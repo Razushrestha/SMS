@@ -3,9 +3,11 @@
 import Link from "next/link";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { control } from "@/components/auth-card";
+import { PhoneInput } from "@/components/phone-input";
 import { api } from "@/lib/api";
 import { today } from "@/lib/dates";
 import { setupNames } from "@/lib/office-setup";
+import { phoneDigits, phoneSaveError } from "@/lib/phone";
 
 type ClassRow = { id: string; name: string };
 type Employee = { id: string; name: string; status: string };
@@ -87,6 +89,7 @@ export default function AdmissionQueryPage() {
   const [editing, setEditing] = useState<QueryRow | null>(null);
   const [form, setForm] = useState(emptyForm);
   const [busy, setBusy] = useState(false);
+  const [phoneHint, setPhoneHint] = useState("");
 
   async function load(next = { from, to, source, status }) {
     const params = new URLSearchParams();
@@ -130,6 +133,7 @@ export default function AdmissionQueryPage() {
     setEditing(null);
     setForm({ ...emptyForm, queryDate: today(), nextFollowUpDate: today(), assignedEmployeeId: staff[0]?.id ?? "", classId: classes[0]?.id ?? "" });
     setError("");
+    setPhoneHint("");
     setOpen(true);
   }
 
@@ -137,7 +141,7 @@ export default function AdmissionQueryPage() {
     setEditing(row);
     setForm({
       name: row.name,
-      phone: row.phone ?? "",
+      phone: phoneDigits(row.phone ?? ""),
       email: row.email ?? "",
       address: row.address ?? "",
       description: row.description ?? "",
@@ -151,6 +155,7 @@ export default function AdmissionQueryPage() {
       status: row.status,
     });
     setError("");
+    setPhoneHint("");
     setOpen(true);
   }
 
@@ -169,6 +174,13 @@ export default function AdmissionQueryPage() {
     event.preventDefault();
     setBusy(true);
     setError("");
+    const phoneError = phoneSaveError(form.phone, phoneHint);
+    if (phoneError) {
+      setBusy(false);
+      setError(phoneError);
+      setPhoneHint(phoneError);
+      return;
+    }
     try {
       const body = {
         ...form,
@@ -352,7 +364,7 @@ export default function AdmissionQueryPage() {
                 </label>
                 <label>
                   Phone
-                  <input className={control} value={form.phone} onChange={(event) => pick("phone", event.target.value)} />
+                  <PhoneInput value={form.phone} hint={phoneHint} onHint={setPhoneHint} onChange={(value) => pick("phone", value)} />
                 </label>
                 <label>
                   Email

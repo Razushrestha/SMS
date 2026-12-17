@@ -107,8 +107,14 @@ export default function AssignSubjectPage() {
           </label>
           <label>
             <span className="vb-label sr-only">Section</span>
-            <select className={control} value={sectionId} onChange={(event) => setSectionId(event.target.value)} required>
-              <option value="">Select Section *</option>
+            <select
+              className={control}
+              value={sectionId}
+              onChange={(event) => setSectionId(event.target.value)}
+              disabled={!classId}
+              required
+            >
+              <option value="">{classId ? "Select Section *" : "Select Class first"}</option>
               {sectionsForClass(classes, classId, sections).map((row) => (
                 <option key={row.id} value={row.id}>
                   {row.name}

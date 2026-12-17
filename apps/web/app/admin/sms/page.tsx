@@ -3,6 +3,7 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Field, control } from "@/components/auth-card";
 import { DataCard, PageChrome } from "@/components/page-chrome";
+import { PhoneInput } from "@/components/phone-input";
 import { api } from "@/lib/api";
 
 type Template = { id: string; name: string; body: string };
@@ -153,7 +154,7 @@ export default function SmsPage() {
           <form className="esk-panel mb-4 max-w-xl" onSubmit={(event) => send("/sms/test", event)}>
             <h2>Test SMS</h2>
             <div className="mt-3">
-              <Field label="Phone"><input className={control} name="phone" required /></Field>
+              <Field label="Phone"><PhoneInput name="phone" required /></Field>
               <Field label="Message"><textarea className={control} name="message" required rows={3} /></Field>
               <button className="esk-btn-primary" type="submit"><i className="fa-light fa-paper-plane" /> Record test</button>
             </div>
@@ -166,7 +167,7 @@ export default function SmsPage() {
           <h2>Branded SMS</h2>
           <p className="mt-1 text-sm text-[var(--esk-muted)]">Record a branded message against the institute balance. Delivery still waits on a paired handset.</p>
           <div className="mt-3">
-            <Field label="Phone"><input className={control} name="phone" required /></Field>
+            <Field label="Phone"><PhoneInput name="phone" required /></Field>
             <Field label="Message"><textarea className={control} name="message" required rows={3} /></Field>
             <button className="esk-btn-primary" type="submit"><i className="fa-light fa-paper-plane" /> Record branded SMS</button>
           </div>
@@ -186,7 +187,7 @@ export default function SmsPage() {
           <form className="esk-panel" onSubmit={optOut}>
             <h2>Opt out</h2>
             <div className="mt-3 flex flex-wrap items-end gap-3">
-              <Field label="Phone"><input className={control} name="phone" required /></Field>
+              <Field label="Phone"><PhoneInput name="phone" required /></Field>
               <button className="esk-btn-primary mb-4" type="submit">Save</button>
             </div>
           </form>

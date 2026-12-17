@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
 import { AuthCard, Field, control } from "@/components/auth-card";
+import { PhoneInput } from "@/components/phone-input";
 import { api } from "@/lib/api";
 
 export default function RegisterPage() {
@@ -38,7 +39,7 @@ export default function RegisterPage() {
         </Field>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Phone">
-            <input className={control} name="phone" required />
+            <PhoneInput name="phone" required />
           </Field>
           <Field label="Country">
             <input className={control} name="country" required defaultValue="Nepal" />

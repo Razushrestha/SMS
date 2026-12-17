@@ -4,6 +4,7 @@ import Link from "next/link";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { control } from "@/components/auth-card";
 import { api } from "@/lib/api";
+import { labelSaveError } from "@/lib/person-name";
 
 type Setup = {
   id: string;
@@ -25,6 +26,8 @@ export default function AdminSetupPage() {
   const [editing, setEditing] = useState<Setup | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [nameHint, setNameHint] = useState("");
+  const [descriptionHint, setDescriptionHint] = useState("");
   const [typeOpen, setTypeOpen] = useState(false);
   const [typeSearch, setTypeSearch] = useState("");
   const [collapsed, setCollapsed] = useState<SetupType[]>([]);
@@ -53,6 +56,14 @@ export default function AdminSetupPage() {
       setError("Type is required.");
       return;
     }
+    const nameError = labelSaveError(form.name, true, "Name");
+    const descriptionError = labelSaveError(form.description, false, "Description");
+    if (nameError || descriptionError) {
+      setNameHint(nameError);
+      setDescriptionHint(descriptionError);
+      setError(nameError || descriptionError);
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -60,6 +71,8 @@ export default function AdminSetupPage() {
       else await api("/office/admin-setup", { method: "POST", body: JSON.stringify(form) });
       await load();
       setEditing(null);
+      setNameHint("");
+      setDescriptionHint("");
       setForm(emptyForm);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save the setup.");
@@ -70,6 +83,8 @@ export default function AdminSetupPage() {
 
   function editItem(row: Setup) {
     setEditing(row);
+    setNameHint(labelSaveError(row.name, true, "Name"));
+    setDescriptionHint(labelSaveError(row.description ?? "", false, "Description"));
     setForm({ type: row.type, name: row.name, description: row.description ?? "" });
     setMenuId(null);
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -84,6 +99,8 @@ export default function AdminSetupPage() {
       await load();
       if (editing?.id === row.id) {
         setEditing(null);
+        setNameHint("");
+        setDescriptionHint("");
         setForm(emptyForm);
       }
     } catch (err) {
@@ -109,7 +126,7 @@ export default function AdminSetupPage() {
       </div>
       {error ? <p className="esk-login-error">{error}</p> : null}
       <div className="vb-layout">
-        <form className="vb-form aq-card" onSubmit={onSave}>
+        <form className="vb-form aq-card" noValidate onSubmit={onSave}>
           <h2>{editing ? "Edit Admin Setup" : "Add Admin Setup"}</h2>
           <label>
             <span className="vb-label">Type <i>*</i></span>
@@ -150,11 +167,37 @@ export default function AdminSetupPage() {
           </label>
           <label>
             <span className="vb-label">Name <i>*</i></span>
-            <input className={control} value={form.name} onChange={(event) => pick("name", event.target.value)} required />
+            <input
+              className={control}
+              value={form.name}
+              maxLength={80}
+              placeholder="Admission enquiry"
+              title="Meaningful letters only"
+              aria-invalid={nameHint ? true : undefined}
+              onChange={(event) => {
+                const name = event.target.value;
+                pick("name", name);
+                setNameHint(labelSaveError(name, false, "Name"));
+              }}
+            />
+            {nameHint ? <span className="aq-field-warn">{nameHint}</span> : null}
           </label>
           <label>
             <span className="vb-label">Description</span>
-            <textarea className={`${control} vb-textarea`} value={form.description} onChange={(event) => pick("description", event.target.value)} rows={4} />
+            <textarea
+              className={`${control} vb-textarea`}
+              value={form.description}
+              maxLength={200}
+              rows={4}
+              placeholder="Optional short note"
+              aria-invalid={descriptionHint ? true : undefined}
+              onChange={(event) => {
+                const description = event.target.value;
+                pick("description", description);
+                setDescriptionHint(labelSaveError(description, false, "Description"));
+              }}
+            />
+            {descriptionHint ? <span className="aq-field-warn">{descriptionHint}</span> : null}
           </label>
           <button className="esk-btn-primary vb-save" type="submit" disabled={busy}>
             <i className="fa-solid fa-check" /> {busy ? "Saving…" : "Save Setup"}

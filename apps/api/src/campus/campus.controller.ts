@@ -72,6 +72,11 @@ export class CampusController {
     return this.timetable.slots(user.tenantId);
   }
 
+  @Get("timetable/routines")
+  classRoutines(@CurrentUser() user: AuthUser) {
+    return this.timetable.listClassRoutines(user.tenantId);
+  }
+
   @Post("timetable/slots")
   addSlot(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
     return this.timetable.addSlot(user.tenantId, body);

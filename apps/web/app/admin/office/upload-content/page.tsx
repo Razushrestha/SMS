@@ -53,6 +53,10 @@ function UploadContentPage() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [menuId, setMenuId] = useState<string | null>(null);
+  const [classOpen, setClassOpen] = useState(false);
+  const [sectionOpen, setSectionOpen] = useState(false);
+  const [classQuery, setClassQuery] = useState("");
+  const [sectionQuery, setSectionQuery] = useState("");
 
   async function load() {
     setRows(await api<MaterialRow[]>("/learning/materials"));
@@ -68,8 +72,20 @@ function UploadContentPage() {
   }, []);
 
   const studentMode = form.availableFor === "student";
-  const classLocked = form.availableFor !== "student";
+  const classLocked = form.availableFor === "all_classes";
   const sectionOptions = form.classId ? sectionsForClass(classes, form.classId, sections) : [];
+  const classChoices = useMemo(() => {
+    const needle = classQuery.trim().toLowerCase();
+    if (!needle) return classes;
+    return classes.filter((row) => row.name.toLowerCase().includes(needle));
+  }, [classes, classQuery]);
+  const sectionChoices = useMemo(() => {
+    const needle = sectionQuery.trim().toLowerCase();
+    if (!needle) return sectionOptions;
+    return sectionOptions.filter((row) => row.name.toLowerCase().includes(needle));
+  }, [sectionOptions, sectionQuery]);
+  const selectedClass = classes.find((row) => row.id === form.classId);
+  const selectedSection = sectionOptions.find((row) => row.id === form.sectionId);
 
   const filtered = useMemo(() => {
     const needle = quick.trim().toLowerCase();
@@ -95,10 +111,16 @@ function UploadContentPage() {
   function pick<K extends keyof typeof emptyForm>(key: K, value: (typeof emptyForm)[K]) {
     setForm((current) => {
       const next = { ...current, [key]: value };
-      if (key === "classId") next.sectionId = "";
-      if (key === "availableFor" && value !== "student") {
+      if (key === "classId") {
+        next.sectionId = "";
+        setSectionOpen(false);
+        setSectionQuery("");
+      }
+      if (key === "availableFor" && value === "all_classes") {
         next.classId = "";
         next.sectionId = "";
+        setClassOpen(false);
+        setSectionOpen(false);
       }
       return next;
     });
@@ -158,8 +180,8 @@ function UploadContentPage() {
         description: form.description.trim() || null,
         availableFor: form.availableFor,
         postedDate: form.postedDate,
-        classId: studentMode ? form.classId || null : null,
-        sectionId: studentMode ? form.sectionId || null : null,
+        classId: classLocked ? null : form.classId || null,
+        sectionId: classLocked ? null : form.sectionId || null,
         sourceUrl: form.sourceUrl.trim() || null,
       };
       if (form.fileData) {
@@ -306,26 +328,98 @@ function UploadContentPage() {
             </div>
           </fieldset>
           <label>
-            <span className="vb-label">Class</span>
-            <select className={control} value={form.classId} onChange={(event) => pick("classId", event.target.value)} disabled={classLocked} required={studentMode}>
-              <option value="">Select Class</option>
-              {classes.map((row) => (
-                <option key={row.id} value={row.id}>
-                  {row.name}
-                </option>
-              ))}
-            </select>
+            <span className="vb-label">
+              Class {studentMode ? <i>*</i> : null}
+            </span>
+            <div className="as-search">
+              <button
+                className={`${control} as-search-btn`}
+                type="button"
+                disabled={classLocked}
+                onClick={() => {
+                  setSectionOpen(false);
+                  setClassOpen((open) => !open);
+                }}
+              >
+                <span>{selectedClass?.name || "Select Class"}</span>
+                <i className={`fa-solid fa-chevron-${classOpen ? "up" : "down"}`} />
+              </button>
+              {classOpen && !classLocked ? (
+                <div className="as-search-panel os-subject-panel">
+                  <input
+                    value={classQuery}
+                    onChange={(event) => setClassQuery(event.target.value)}
+                    placeholder="Search class..."
+                    autoFocus
+                  />
+                  {classChoices.length ? (
+                    classChoices.map((row) => (
+                      <button
+                        key={row.id}
+                        className={form.classId === row.id ? "is-on" : undefined}
+                        type="button"
+                        onClick={() => {
+                          pick("classId", row.id);
+                          setClassOpen(false);
+                          setClassQuery("");
+                        }}
+                      >
+                        {row.name}
+                      </button>
+                    ))
+                  ) : (
+                    <p className="os-subject-empty">{classes.length === 0 ? "No classes found." : "No class matches that search."}</p>
+                  )}
+                </div>
+              ) : null}
+            </div>
           </label>
           <label>
             <span className="vb-label">Section</span>
-            <select className={control} value={form.sectionId} onChange={(event) => pick("sectionId", event.target.value)} disabled={classLocked || !form.classId}>
-              <option value="">Select Section</option>
-              {sectionOptions.map((row) => (
-                <option key={row.id} value={row.id}>
-                  {row.name}
-                </option>
-              ))}
-            </select>
+            <div className="as-search">
+              <button
+                className={`${control} as-search-btn`}
+                type="button"
+                disabled={classLocked || !form.classId}
+                onClick={() => {
+                  setClassOpen(false);
+                  setSectionOpen((open) => !open);
+                }}
+              >
+                <span>{selectedSection?.name || "Select Section"}</span>
+                <i className={`fa-solid fa-chevron-${sectionOpen ? "up" : "down"}`} />
+              </button>
+              {sectionOpen && !classLocked && form.classId ? (
+                <div className="as-search-panel os-subject-panel">
+                  <input
+                    value={sectionQuery}
+                    onChange={(event) => setSectionQuery(event.target.value)}
+                    placeholder="Search section..."
+                    autoFocus
+                  />
+                  {sectionChoices.length ? (
+                    sectionChoices.map((row) => (
+                      <button
+                        key={row.id}
+                        className={form.sectionId === row.id ? "is-on" : undefined}
+                        type="button"
+                        onClick={() => {
+                          pick("sectionId", row.id);
+                          setSectionOpen(false);
+                          setSectionQuery("");
+                        }}
+                      >
+                        {row.name}
+                      </button>
+                    ))
+                  ) : (
+                    <p className="os-subject-empty">
+                      {sectionOptions.length === 0 ? "No sections for this class." : "No section matches that search."}
+                    </p>
+                  )}
+                </div>
+              ) : null}
+            </div>
           </label>
           <label>
             <span className="vb-label">Date</span>
@@ -341,10 +435,12 @@ function UploadContentPage() {
           </label>
           <div>
             <div className="vb-file">
-              <span>{form.fileName || "File"}</span>
+              <span className="uc-file-name" title={form.fileName || undefined}>
+                {form.fileName || "File"}
+              </span>
               <label className="vb-browse">
                 Browse
-                <input type="file" onChange={(event) => void onFile(event.target.files?.[0])} />
+                <input type="file" accept=".jpg,.jpeg,.png,.pdf,.doc,.docx,.mp4,.mp3,.txt,image/jpeg,image/png" onChange={(event) => void onFile(event.target.files?.[0])} />
               </label>
             </div>
             <p className="uc-hint">{MATERIAL_FILE_HINT}</p>

@@ -2,7 +2,9 @@
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { PageChrome } from "@/components/page-chrome";
+import { PhoneInput } from "@/components/phone-input";
 import { api } from "@/lib/api";
+import { phoneDigits } from "@/lib/phone";
 
 type View = "all" | "active" | "inactive";
 type Guardian = { id?: string; name: string; phone: string | null; relation: string; isPrimary: boolean };
@@ -122,17 +124,17 @@ export function FamiliesBoard({ view }: { view: View }) {
     setForm({
       name: family.name,
       guardianName: family.guardianName ?? "",
-      phone: family.phone ?? "",
+      phone: phoneDigits(family.phone ?? ""),
       address: family.address ?? "",
       fatherName: family.fatherName ?? "",
-      fatherPhone: family.fatherPhone ?? "",
+      fatherPhone: phoneDigits(family.fatherPhone ?? ""),
       motherName: family.motherName ?? "",
-      motherPhone: family.motherPhone ?? "",
+      motherPhone: phoneDigits(family.motherPhone ?? ""),
     });
     setExtraGuardians(
       family.guardians
         .filter((row) => row.relation !== "father" && row.relation !== "mother" && !(row.isPrimary && row.name === family.guardianName))
-        .map((row) => ({ name: row.name, phone: row.phone ?? "", relation: row.relation || "guardian" })),
+        .map((row) => ({ name: row.name, phone: phoneDigits(row.phone ?? ""), relation: row.relation || "guardian" })),
     );
     setFormOpen(true);
   }
@@ -387,19 +389,19 @@ export function FamiliesBoard({ view }: { view: View }) {
             <p>One family can include siblings and more than one guardian. Family status is separate from student enrollment.</p>
             <label className="af-field"><span>Family name</span><input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} required /></label>
             <label className="af-field"><span>Primary guardian name</span><input value={form.guardianName} onChange={(event) => setForm({ ...form, guardianName: event.target.value })} /></label>
-            <label className="af-field"><span>Primary contact number</span><input value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} /></label>
+            <label className="af-field"><span>Primary contact number</span><PhoneInput value={form.phone} onChange={(phone) => setForm({ ...form, phone })} /></label>
             <label className="af-field"><span>Family address</span><input value={form.address} onChange={(event) => setForm({ ...form, address: event.target.value })} /></label>
             <div className="fam-grid">
               <label className="af-field"><span>Father name</span><input value={form.fatherName} onChange={(event) => setForm({ ...form, fatherName: event.target.value })} /></label>
-              <label className="af-field"><span>Father phone</span><input value={form.fatherPhone} onChange={(event) => setForm({ ...form, fatherPhone: event.target.value })} /></label>
+              <label className="af-field"><span>Father phone</span><PhoneInput value={form.fatherPhone} onChange={(fatherPhone) => setForm({ ...form, fatherPhone })} /></label>
               <label className="af-field"><span>Mother name</span><input value={form.motherName} onChange={(event) => setForm({ ...form, motherName: event.target.value })} /></label>
-              <label className="af-field"><span>Mother phone</span><input value={form.motherPhone} onChange={(event) => setForm({ ...form, motherPhone: event.target.value })} /></label>
+              <label className="af-field"><span>Mother phone</span><PhoneInput value={form.motherPhone} onChange={(motherPhone) => setForm({ ...form, motherPhone })} /></label>
             </div>
             <h3>Additional guardians</h3>
             {extraGuardians.map((row, index) => (
               <div className="fam-grid" key={`g-${index}`}>
                 <input placeholder="Name" value={row.name} onChange={(event) => setExtraGuardians((current) => current.map((item, i) => i === index ? { ...item, name: event.target.value } : item))} />
-                <input placeholder="Phone" value={row.phone} onChange={(event) => setExtraGuardians((current) => current.map((item, i) => i === index ? { ...item, phone: event.target.value } : item))} />
+                <PhoneInput value={row.phone} onChange={(phone) => setExtraGuardians((current) => current.map((item, i) => i === index ? { ...item, phone } : item))} />
                 <input placeholder="Relation" value={row.relation} onChange={(event) => setExtraGuardians((current) => current.map((item, i) => i === index ? { ...item, relation: event.target.value } : item))} />
               </div>
             ))}

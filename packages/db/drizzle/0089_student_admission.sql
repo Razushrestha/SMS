@@ -1,0 +1,10 @@
+ALTER TABLE "students" ADD COLUMN IF NOT EXISTS "first_name" text;
+ALTER TABLE "students" ADD COLUMN IF NOT EXISTS "last_name" text;
+ALTER TABLE "students" ADD COLUMN IF NOT EXISTS "roll_no" text;
+ALTER TABLE "students" ADD COLUMN IF NOT EXISTS "email" text;
+ALTER TABLE "students" ADD COLUMN IF NOT EXISTS "academic_session" text;
+ALTER TABLE "students" ADD COLUMN IF NOT EXISTS "guardian_relation" text;
+ALTER TABLE "students" ADD COLUMN IF NOT EXISTS "guardian_name" text;
+ALTER TABLE "students" ADD COLUMN IF NOT EXISTS "guardian_phone" text;
+ALTER TABLE "students" ADD COLUMN IF NOT EXISTS "guardian_email" text;
+ALTER TABLE "students" ADD COLUMN IF NOT EXISTS "extra" jsonb DEFAULT '{}'::jsonb NOT NULL;

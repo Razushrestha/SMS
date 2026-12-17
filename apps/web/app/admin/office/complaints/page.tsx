@@ -5,6 +5,8 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 import { control } from "@/components/auth-card";
 import { api } from "@/lib/api";
 import { today } from "@/lib/dates";
+import { PhoneInput } from "@/components/phone-input";
+import { phoneDigits, phoneSaveError } from "@/lib/phone";
 import { setupNames } from "@/lib/office-setup";
 
 type Complaint = {
@@ -83,6 +85,7 @@ export default function ComplaintPage() {
   const [page, setPage] = useState(1);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [phoneHint, setPhoneHint] = useState("");
   const [sortKey, setSortKey] = useState<SortKey>("complaintDate");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
   const [colsOpen, setColsOpen] = useState(false);
@@ -184,11 +187,19 @@ export default function ComplaintPage() {
     event.preventDefault();
     setBusy(true);
     setError("");
+    const phoneError = phoneSaveError(form.phone, phoneHint);
+    if (phoneError) {
+      setBusy(false);
+      setError(phoneError);
+      setPhoneHint(phoneError);
+      return;
+    }
     try {
       if (editing) await api(`/office/complaints/${editing.id}`, { method: "PATCH", body: JSON.stringify(form) });
       else await api("/office/complaints", { method: "POST", body: JSON.stringify(form) });
       await load();
       setEditing(null);
+      setPhoneHint("");
       setForm({ ...emptyForm, complaintDate: today() });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save the complaint.");
@@ -203,11 +214,12 @@ export default function ComplaintPage() {
     try {
       if (action === "edit") {
         setEditing(row);
+        setPhoneHint("");
         setForm({
           complaintBy: row.complaintBy,
           complaintType: row.complaintType,
           source: row.source,
-          phone: row.phone ?? "",
+          phone: phoneDigits(row.phone ?? ""),
           complaintDate: row.complaintDate?.slice(0, 10) || today(),
           actionsTaken: row.actionsTaken ?? "",
           assigned: row.assigned ?? "",
@@ -278,7 +290,7 @@ export default function ComplaintPage() {
           </label>
           <label>
             <span className="vb-label">Phone</span>
-            <input className={control} value={form.phone} onChange={(event) => pick("phone", event.target.value)} placeholder="Phone" />
+            <PhoneInput value={form.phone} hint={phoneHint} onHint={setPhoneHint} onChange={(value) => pick("phone", value)} />
           </label>
           <label>
             <span className="vb-label">Date</span>

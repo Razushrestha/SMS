@@ -1,5 +1,6 @@
 import { randomBytes } from "crypto";
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from "@nestjs/common";
+import { nepalMobileRequired } from "../common/phone";
 import QRCode from "qrcode";
 import {
   chatMessages,
@@ -359,13 +360,13 @@ export class MessagesService {
   }
 
   async optOut(tenantId: string, body: Record<string, unknown>) {
-    const phone = required(body.phone, "Phone");
+    const phone = nepalMobileRequired(body.phone);
     await this.db.insert(smsOptOuts).values({ tenantId, phone }).onConflictDoNothing();
     return { ok: true };
   }
 
   async sendSms(tenantId: string, kind: "test" | "branded", body: Record<string, unknown>) {
-    const phone = required(body.phone, "Phone");
+    const phone = nepalMobileRequired(body.phone);
     const text = required(body.message, "Message");
     const [opted] = await this.db.select({ id: smsOptOuts.id }).from(smsOptOuts).where(and(eq(smsOptOuts.tenantId, tenantId), eq(smsOptOuts.phone, phone))).limit(1);
     if (opted) {

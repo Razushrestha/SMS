@@ -1,9 +1,12 @@
 import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import {
+  academicSections,
   attendanceRecords,
   classes,
   employees,
   students,
+  subjectAttendanceRecords,
+  subjectCatalog,
   type Database,
 } from "@nepatronix/db";
 import { and, asc, eq, gte, inArray, lte } from "drizzle-orm";
@@ -12,7 +15,9 @@ import { AuditService, type Actor } from "../audit/audit.service";
 import type { AuthUser } from "../auth/current-user.decorator";
 import { linkedStudentIds } from "../auth/children";
 
-type MarkStatus = "present" | "leave" | "absent";
+type MarkStatus = "present" | "leave" | "absent" | "late" | "half_day" | "holiday";
+const STUDENT_STATUSES = ["present", "late", "absent", "half_day", "holiday"] as const;
+const EMPLOYEE_STATUSES = ["present", "leave", "absent"] as const;
 
 function required(value: unknown, label: string) {
   if (typeof value !== "string" || value.trim().length === 0) {
@@ -52,7 +57,7 @@ function sourceLabel(source: string) {
   return source === "rfid" ? "RFID" : "Manual";
 }
 
-function parseMarks(value: unknown) {
+function parseMarks(value: unknown, allowed: readonly string[]) {
   if (!Array.isArray(value) || value.length === 0) throw new BadRequestException("The sheet is empty");
   const seen = new Set<string>();
   return value.map((item) => {
@@ -60,12 +65,13 @@ function parseMarks(value: unknown) {
     const row = item as Record<string, unknown>;
     const personId = required(row.personId, "Person");
     const status = required(row.status, "Status");
-    if (status !== "present" && status !== "leave" && status !== "absent") {
-      throw new BadRequestException("Status must be Present, Leave, or Absent");
+    if (!allowed.includes(status)) {
+      throw new BadRequestException("Choose a valid attendance status");
     }
     if (seen.has(personId)) throw new BadRequestException("Each person can appear once on the sheet");
     seen.add(personId);
-    return { personId, status: status as MarkStatus };
+    const note = typeof row.note === "string" ? row.note.trim() : "";
+    return { personId, status: status as MarkStatus, note };
   });
 }
 
@@ -141,13 +147,19 @@ export class AttendanceService {
     };
   }
 
-  async studentSheet(tenantId: string, classId: string, dateRaw: string) {
+  async studentSheet(tenantId: string, classId: string, dateRaw: string, sectionIdRaw?: string) {
     const date = dateKey(dateRaw);
     const classroom = await this.requireClass(tenantId, classId);
-    const people = await this.activeStudents(tenantId, classroom.id);
+    const sectionId = sectionIdRaw?.trim() || "";
+    const section = sectionId ? await this.requireSection(tenantId, classroom.id, sectionId) : null;
+    const people = await this.activeStudents(tenantId, classroom.id, section?.id);
     const saved = people.length
       ? await this.db
-          .select({ studentId: attendanceRecords.studentId, status: attendanceRecords.status })
+          .select({
+            studentId: attendanceRecords.studentId,
+            status: attendanceRecords.status,
+            note: attendanceRecords.note,
+          })
           .from(attendanceRecords)
           .where(
             and(
@@ -160,26 +172,36 @@ export class AttendanceService {
             ),
           )
       : [];
-    const savedByStudent = new Map(saved.map((row) => [row.studentId, row.status]));
+    const savedByStudent = new Map(saved.map((row) => [row.studentId, row]));
+    const holiday = people.length > 0 && people.every((person) => savedByStudent.get(person.id)?.status === "holiday");
     return {
       date,
       classId: classroom.id,
       className: classroom.name,
-      rows: people.map((person) => ({
-        personId: person.id,
-        registrationNo: person.registrationNo,
-        name: person.name,
-        status: savedByStudent.get(person.id) ?? "present",
-        saved: savedByStudent.has(person.id),
-      })),
+      sectionId: section?.id ?? "",
+      sectionName: section?.name ?? "",
+      holiday,
+      rows: people.map((person) => {
+        const mark = savedByStudent.get(person.id);
+        return {
+          personId: person.id,
+          registrationNo: person.registrationNo,
+          rollNo: person.rollNo ?? "",
+          name: person.name,
+          status: mark?.status ?? "present",
+          note: mark?.note ?? "",
+          saved: Boolean(mark),
+        };
+      }),
     };
   }
 
   async saveStudentSheet(tenantId: string, actor: Actor, body: Record<string, unknown>) {
     const date = dateKey(body.date);
     const classroom = await this.requireClass(tenantId, required(body.classId, "Class"));
-    const marks = parseMarks(body.marks);
-    const people = await this.activeStudents(tenantId, classroom.id);
+    const sectionId = typeof body.sectionId === "string" ? body.sectionId.trim() : "";
+    const people = await this.activeStudents(tenantId, classroom.id, sectionId || undefined);
+    const marks = parseMarks(body.marks, STUDENT_STATUSES);
     this.assertWholeSheet(
       people.map((person) => person.id),
       marks.map((mark) => mark.personId),
@@ -187,6 +209,176 @@ export class AttendanceService {
     );
     await this.upsertPeople(tenantId, actor, date, marks, "student");
     return { message: "Attendance saved successfully." };
+  }
+
+  async importStudentSheet(tenantId: string, actor: Actor, body: Record<string, unknown>) {
+    const date = dateKey(body.date);
+    const classroom = await this.requireClass(tenantId, required(body.classId, "Class"));
+    const sectionId = typeof body.sectionId === "string" ? body.sectionId.trim() : "";
+    const people = await this.activeStudents(tenantId, classroom.id, sectionId || undefined);
+    const byReg = new Map(people.map((person) => [person.registrationNo.trim().toLowerCase(), person]));
+    const rows = Array.isArray(body.rows) ? body.rows : [];
+    if (!rows.length) throw new BadRequestException("Upload at least one attendance row.");
+    const marks = people.map((person) => ({ personId: person.id, status: "present" as MarkStatus, note: "" }));
+    const errors: Array<{ row: number; message: string }> = [];
+    for (const [index, item] of rows.entries()) {
+      if (!item || typeof item !== "object") {
+        errors.push({ row: index + 1, message: "Row is empty." });
+        continue;
+      }
+      const row = item as Record<string, unknown>;
+      const registration = String(row.registrationNo ?? row.admissionNo ?? "").trim().toLowerCase();
+      const person = byReg.get(registration);
+      if (!person) {
+        errors.push({ row: index + 1, message: "Admission number was not found in this class." });
+        continue;
+      }
+      const raw = String(row.status ?? "present").trim().toLowerCase().replace(/\s+/g, "_");
+      const status =
+        raw === "p" || raw === "present" || raw === "1"
+          ? "present"
+          : raw === "l" || raw === "late" || raw === "2"
+            ? "late"
+            : raw === "a" || raw === "absent" || raw === "3"
+              ? "absent"
+              : raw === "h" || raw === "half_day" || raw === "halfday" || raw === "4"
+                ? "half_day"
+                : raw === "holiday"
+                  ? "holiday"
+                  : "";
+      if (!status) {
+        errors.push({ row: index + 1, message: "Status must be Present, Late, Absent, or Half Day." });
+        continue;
+      }
+      const note = String(row.note ?? "").trim();
+      const at = marks.findIndex((mark) => mark.personId === person.id);
+      if (at >= 0) marks[at] = { personId: person.id, status, note };
+    }
+    await this.upsertPeople(tenantId, actor, date, marks, "student");
+    return { message: `Imported attendance for ${people.length} student${people.length === 1 ? "" : "s"}.`, errors };
+  }
+
+  async subjectSheet(tenantId: string, classId: string, dateRaw: string, sectionIdRaw: string | undefined, catalogIdRaw: string | undefined) {
+    const date = dateKey(dateRaw);
+    const classroom = await this.requireClass(tenantId, classId);
+    const sectionId = sectionIdRaw?.trim() || "";
+    const section = sectionId ? await this.requireSection(tenantId, classroom.id, sectionId) : null;
+    const catalog = await this.requireCatalog(tenantId, catalogIdRaw ?? "");
+    const people = await this.activeStudents(tenantId, classroom.id, section?.id);
+    const saved = people.length
+      ? await this.db
+          .select({
+            studentId: subjectAttendanceRecords.studentId,
+            status: subjectAttendanceRecords.status,
+            note: subjectAttendanceRecords.note,
+          })
+          .from(subjectAttendanceRecords)
+          .where(
+            and(
+              eq(subjectAttendanceRecords.tenantId, tenantId),
+              eq(subjectAttendanceRecords.catalogId, catalog.id),
+              eq(subjectAttendanceRecords.attendanceDate, date),
+              inArray(
+                subjectAttendanceRecords.studentId,
+                people.map((person) => person.id),
+              ),
+            ),
+          )
+      : [];
+    const savedByStudent = new Map(saved.map((row) => [row.studentId, row]));
+    const holiday = people.length > 0 && people.every((person) => savedByStudent.get(person.id)?.status === "holiday");
+    return {
+      date,
+      classId: classroom.id,
+      className: classroom.name,
+      sectionId: section?.id ?? "",
+      sectionName: section?.name ?? "",
+      subjectId: catalog.id,
+      subjectName: catalog.name,
+      holiday,
+      rows: people.map((person) => {
+        const mark = savedByStudent.get(person.id);
+        return {
+          personId: person.id,
+          registrationNo: person.registrationNo,
+          rollNo: person.rollNo ?? "",
+          name: person.name,
+          status: mark?.status ?? "present",
+          note: mark?.note ?? "",
+          saved: Boolean(mark),
+        };
+      }),
+    };
+  }
+
+  async saveSubjectSheet(tenantId: string, actor: Actor, body: Record<string, unknown>) {
+    const date = dateKey(body.date);
+    const classroom = await this.requireClass(tenantId, required(body.classId, "Class"));
+    const catalog = await this.requireCatalog(tenantId, required(body.subjectId, "Subject"));
+    const sectionId = typeof body.sectionId === "string" ? body.sectionId.trim() : "";
+    const people = await this.activeStudents(tenantId, classroom.id, sectionId || undefined);
+    const marks = parseMarks(body.marks, STUDENT_STATUSES);
+    this.assertWholeSheet(
+      people.map((person) => person.id),
+      marks.map((mark) => mark.personId),
+      "Save the whole class sheet.",
+    );
+    const existing = people.length
+      ? await this.db
+          .select({
+            id: subjectAttendanceRecords.id,
+            studentId: subjectAttendanceRecords.studentId,
+            status: subjectAttendanceRecords.status,
+            note: subjectAttendanceRecords.note,
+          })
+          .from(subjectAttendanceRecords)
+          .where(
+            and(
+              eq(subjectAttendanceRecords.tenantId, tenantId),
+              eq(subjectAttendanceRecords.catalogId, catalog.id),
+              eq(subjectAttendanceRecords.attendanceDate, date),
+              inArray(
+                subjectAttendanceRecords.studentId,
+                people.map((person) => person.id),
+              ),
+            ),
+          )
+      : [];
+    const existingByStudent = new Map(existing.map((row) => [row.studentId, row]));
+    await this.db.transaction(async (tx) => {
+      for (const mark of marks) {
+        const current = existingByStudent.get(mark.personId);
+        if (current) {
+          if (current.status === mark.status && current.note === mark.note) continue;
+          await tx
+            .update(subjectAttendanceRecords)
+            .set({ status: mark.status, note: mark.note, updatedAt: new Date() })
+            .where(eq(subjectAttendanceRecords.id, current.id));
+          continue;
+        }
+        await tx.insert(subjectAttendanceRecords).values({
+          tenantId,
+          studentId: mark.personId,
+          catalogId: catalog.id,
+          attendanceDate: date,
+          status: mark.status,
+          note: mark.note,
+        });
+      }
+    });
+    await this.audit.record(tenantId, actor, "attendance_edited", `${catalog.name} attendance saved for ${classroom.name} on ${date}.`);
+    return { message: "Attendance saved successfully." };
+  }
+
+  private async requireCatalog(tenantId: string, catalogId: string) {
+    const id = required(catalogId, "Subject");
+    const [row] = await this.db
+      .select({ id: subjectCatalog.id, name: subjectCatalog.name })
+      .from(subjectCatalog)
+      .where(and(eq(subjectCatalog.id, id), eq(subjectCatalog.tenantId, tenantId)))
+      .limit(1);
+    if (!row) throw new BadRequestException("Choose a valid subject.");
+    return row;
   }
 
   async employeeSheet(tenantId: string, dateRaw: string) {
@@ -222,7 +414,7 @@ export class AttendanceService {
 
   async saveEmployeeSheet(tenantId: string, actor: Actor, body: Record<string, unknown>) {
     const date = dateKey(body.date);
-    const marks = parseMarks(body.marks);
+    const marks = parseMarks(body.marks, EMPLOYEE_STATUSES);
     const people = await this.activeEmployees(tenantId);
     this.assertWholeSheet(
       people.map((person) => person.id),
@@ -398,7 +590,20 @@ export class AttendanceService {
       if (!row.personId) continue;
       const day = row.attendanceDate.slice(-2);
       const own = byPerson.get(row.personId) ?? new Map<string, string>();
-      own.set(day, row.status === "present" ? "P" : row.status === "leave" ? "L" : "A");
+      own.set(
+        day,
+        row.status === "present"
+          ? "P"
+          : row.status === "leave"
+            ? "L"
+            : row.status === "late"
+              ? "T"
+              : row.status === "half_day"
+                ? "H"
+                : row.status === "holiday"
+                  ? "Hol"
+                  : "A",
+      );
       byPerson.set(row.personId, own);
     }
     return {
@@ -449,7 +654,7 @@ export class AttendanceService {
     tenantId: string,
     actor: Actor,
     date: string,
-    marks: Array<{ personId: string; status: MarkStatus }>,
+    marks: Array<{ personId: string; status: MarkStatus; note?: string }>,
     kind: "student" | "employee",
   ) {
     const personColumn = kind === "student" ? attendanceRecords.studentId : attendanceRecords.employeeId;
@@ -458,6 +663,7 @@ export class AttendanceService {
         id: attendanceRecords.id,
         personId: personColumn,
         status: attendanceRecords.status,
+        note: attendanceRecords.note,
       })
       .from(attendanceRecords)
       .where(
@@ -476,12 +682,13 @@ export class AttendanceService {
       for (const mark of marks) {
         const current = existingByPerson.get(mark.personId);
         if (current) {
-          if (current.status === mark.status) continue;
-          changes.push({ personId: mark.personId, from: current.status, to: mark.status });
+          if (current.status === mark.status && (kind === "employee" || current.note === (mark.note ?? ""))) continue;
+          if (current.status !== mark.status) changes.push({ personId: mark.personId, from: current.status, to: mark.status });
           await tx
             .update(attendanceRecords)
             .set({
               status: mark.status,
+              note: mark.note ?? "",
               editedManually: true,
               editedByName: actor.name,
               updatedAt: new Date(),
@@ -495,6 +702,7 @@ export class AttendanceService {
           employeeId: kind === "employee" ? mark.personId : null,
           attendanceDate: date,
           status: mark.status,
+          note: mark.note ?? "",
           source: "manual",
           markedTime: "-",
         });
@@ -544,11 +752,33 @@ export class AttendanceService {
     return classroom;
   }
 
-  private activeStudents(tenantId: string, classId: string) {
+  private async requireSection(tenantId: string, _classId: string, sectionId: string) {
+    const [row] = await this.db
+      .select({ id: academicSections.id, name: academicSections.name })
+      .from(academicSections)
+      .where(and(eq(academicSections.id, sectionId), eq(academicSections.tenantId, tenantId)))
+      .limit(1);
+    if (!row) throw new BadRequestException("Section is required");
+    return row;
+  }
+
+  private activeStudents(tenantId: string, classId: string, sectionId?: string) {
     return this.db
-      .select({ id: students.id, name: students.name, registrationNo: students.registrationNo })
+      .select({
+        id: students.id,
+        name: students.name,
+        registrationNo: students.registrationNo,
+        rollNo: students.rollNo,
+      })
       .from(students)
-      .where(and(eq(students.tenantId, tenantId), eq(students.classId, classId), eq(students.status, "active")))
+      .where(
+        and(
+          eq(students.tenantId, tenantId),
+          eq(students.classId, classId),
+          eq(students.status, "active"),
+          ...(sectionId ? [eq(students.sectionId, sectionId)] : []),
+        ),
+      )
       .orderBy(asc(students.registrationNo));
   }
 

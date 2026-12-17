@@ -617,6 +617,48 @@
       "when": 1801200000000,
       "tag": "0087_lms_settings_workflow",
       "breakpoints": true
+    },
+    {
+      "idx": 88,
+      "version": "7",
+      "when": 1801300000000,
+      "tag": "0088_student_section",
+      "breakpoints": true
+    },
+    {
+      "idx": 89,
+      "version": "7",
+      "when": 1801400000000,
+      "tag": "0089_student_admission",
+      "breakpoints": true
+    },
+    {
+      "idx": 90,
+      "version": "7",
+      "when": 1801500000000,
+      "tag": "0090_attendance_sheet",
+      "breakpoints": true
+    },
+    {
+      "idx": 91,
+      "version": "7",
+      "when": 1801600000000,
+      "tag": "0091_subject_attendance",
+      "breakpoints": true
+    },
+    {
+      "idx": 92,
+      "version": "7",
+      "when": 1801700000000,
+      "tag": "0092_sms_sending_times",
+      "breakpoints": true
+    },
+    {
+      "idx": 93,
+      "version": "7",
+      "when": 1801800000000,
+      "tag": "0093_class_teacher_once",
+      "breakpoints": true
     }
   ]
 }

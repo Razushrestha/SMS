@@ -1,4 +1,6 @@
 import { BadRequestException, Inject, Injectable, NotFoundException } from "@nestjs/common";
+import { nepalMobile, nepalMobileRequired } from "../common/phone";
+import { personName, setupLabel } from "../common/person-name";
 import { academicSections, admissionQueries, classSectionAssignments, classes, employees, officeAdminSetups, officeComplaints, officeContents, officeContentTypes, officeIdCardPrints, officeIdCards, officePhoneCalls, officePostalDispatch, officePostalReceive, officeSharedContents, officeVideos, visitorBook, type Database } from "@nepatronix/db";
 import { and, asc, desc, eq, gte, lte, sql } from "drizzle-orm";
 import { DB } from "../db/db.module";
@@ -26,6 +28,16 @@ function childCount(value: unknown) {
   const n = Number(value);
   if (!Number.isInteger(n) || n < 1 || n > 20) throw new BadRequestException("Number of child must be between 1 and 20.");
   return n;
+}
+
+function visitorIdNumber(value: unknown) {
+  const raw = required(value, "ID").toUpperCase().replace(/\s/g, "");
+  if (!/^[A-Z0-9-]{6,20}$/.test(raw) || (raw.match(/\d/g) ?? []).length < 4) {
+    throw new BadRequestException(
+      "ID must be 6–20 letters, digits, and hyphens, with at least 4 digits (citizenship, national ID, or passport). Example: 12-01-75-12345.",
+    );
+  }
+  return raw;
 }
 
 @Injectable()
@@ -147,7 +159,7 @@ export class OfficeService {
     if (!room) throw new BadRequestException("Class was not found.");
     return {
       name,
-      phone: optional(body.phone),
+      phone: nepalMobile(body.phone),
       email: optional(body.email),
       address: optional(body.address),
       description: optional(body.description),
@@ -259,8 +271,8 @@ export class OfficeService {
     return {
       purpose,
       name: required(body.name, "Name"),
-      phone: optional(body.phone),
-      idNumber: required(body.idNumber, "ID"),
+      phone: nepalMobile(body.phone),
+      idNumber: visitorIdNumber(body.idNumber),
       personCount,
       visitDate: dateValue(body.visitDate, "Date"),
       inTime: inTime.slice(0, 5),
@@ -354,7 +366,7 @@ export class OfficeService {
       complaintBy: required(body.complaintBy, "Complaint by"),
       complaintType,
       source,
-      phone: optional(body.phone),
+      phone: nepalMobile(body.phone),
       complaintDate: optional(body.complaintDate) ? dateValue(body.complaintDate, "Date") : null,
       actionsTaken: optional(body.actionsTaken),
       assigned: optional(body.assigned),
@@ -597,8 +609,8 @@ export class OfficeService {
     const callType = required(body.callType, "Type");
     if (!["Incoming", "Outgoing"].includes(callType)) throw new BadRequestException("Type must be Incoming or Outgoing.");
     return {
-      name: optional(body.name),
-      phone: required(body.phone, "Phone"),
+      name: personName(body.name, "Name", false),
+      phone: nepalMobileRequired(body.phone),
       callDate: optional(body.callDate) ? dateValue(body.callDate, "Date") : null,
       followUpDate: optional(body.followUpDate) ? dateValue(body.followUpDate, "Follow up date") : null,
       duration: optional(body.duration),
@@ -665,8 +677,8 @@ export class OfficeService {
     }
     return {
       type,
-      name: required(body.name, "Name"),
-      description: optional(body.description),
+      name: setupLabel(body.name, "Name"),
+      description: setupLabel(body.description, "Description", false),
     };
   }
 

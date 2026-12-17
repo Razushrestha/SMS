@@ -14,13 +14,39 @@ export class AttendanceController {
   }
 
   @Get("students")
-  studentSheet(@CurrentUser() user: AuthUser, @Query("classId") classId: string, @Query("date") date: string) {
-    return this.attendance.studentSheet(user.tenantId, classId ?? "", date);
+  studentSheet(
+    @CurrentUser() user: AuthUser,
+    @Query("classId") classId: string,
+    @Query("date") date: string,
+    @Query("sectionId") sectionId?: string,
+  ) {
+    return this.attendance.studentSheet(user.tenantId, classId ?? "", date, sectionId);
   }
 
   @Post("students")
   saveStudents(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
     return this.attendance.saveStudentSheet(user.tenantId, user, body);
+  }
+
+  @Post("students/import")
+  importStudents(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.attendance.importStudentSheet(user.tenantId, user, body);
+  }
+
+  @Get("subjects")
+  subjectSheet(
+    @CurrentUser() user: AuthUser,
+    @Query("classId") classId: string,
+    @Query("date") date: string,
+    @Query("sectionId") sectionId?: string,
+    @Query("subjectId") subjectId?: string,
+  ) {
+    return this.attendance.subjectSheet(user.tenantId, classId ?? "", date, sectionId, subjectId);
+  }
+
+  @Post("subjects")
+  saveSubjects(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.attendance.saveSubjectSheet(user.tenantId, user, body);
   }
 
   @Get("employees")

@@ -9,6 +9,7 @@ import { isSchoolTitle, SCHOOL_TITLE_ERROR } from "@/lib/school-title";
 import { materialCsv } from "@/lib/study-materials";
 
 type Option = { id: string; name: string };
+type LessonOption = Option & { subjectId?: string | null; subjectName?: string | null };
 type TopicRow = {
   id: string;
   name: string;
@@ -25,10 +26,78 @@ type TopicRow = {
 type SortKey = "class" | "section" | "subject" | "lesson" | "topic";
 const PAGE_SIZE = 10;
 
+function SuggestField({
+  label,
+  required,
+  value,
+  options,
+  placeholder,
+  disabled,
+  empty,
+  searchPlaceholder,
+  onPick,
+}: {
+  label: string;
+  required?: boolean;
+  value: string;
+  options: Option[];
+  placeholder: string;
+  disabled?: boolean;
+  empty: string;
+  searchPlaceholder: string;
+  onPick: (id: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const selected = options.find((row) => row.id === value);
+  const choices = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return options;
+    return options.filter((row) => row.name.toLowerCase().includes(needle));
+  }, [options, query]);
+  return (
+    <label>
+      <span className="vb-label">
+        {label} {required ? <i>*</i> : null}
+      </span>
+      <div className="as-search">
+        <button className={`${control} as-search-btn`} type="button" disabled={disabled} onClick={() => setOpen((current) => !current)}>
+          <span>{selected?.name || placeholder}</span>
+          <i className={`fa-solid fa-chevron-${open ? "up" : "down"}`} />
+        </button>
+        {open && !disabled ? (
+          <div className="as-search-panel os-subject-panel">
+            <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={searchPlaceholder} autoFocus />
+            {choices.length ? (
+              choices.map((row) => (
+                <button
+                  key={row.id}
+                  className={value === row.id ? "is-on" : undefined}
+                  type="button"
+                  onClick={() => {
+                    onPick(row.id);
+                    setOpen(false);
+                    setQuery("");
+                  }}
+                >
+                  {row.name}
+                </button>
+              ))
+            ) : (
+              <p className="os-subject-empty">{options.length === 0 ? empty : "No matches."}</p>
+            )}
+          </div>
+        ) : null}
+      </div>
+    </label>
+  );
+}
+
 export default function TopicsPage() {
   const [classes, setClasses] = useState<ClassOption[]>([]);
+  const [sections, setSections] = useState<SectionOption[]>([]);
   const [subjects, setSubjects] = useState<Option[]>([]);
-  const [lessons, setLessons] = useState<Option[]>([]);
+  const [lessons, setLessons] = useState<LessonOption[]>([]);
   const [rows, setRows] = useState<TopicRow[]>([]);
   const [classId, setClassId] = useState("");
   const [sectionId, setSectionId] = useState("");
@@ -45,15 +114,32 @@ export default function TopicsPage() {
   const [loading, setLoading] = useState(true);
   const [menuId, setMenuId] = useState<string | null>(null);
 
-  const sectionOptions = classId ? sectionsForClass(classes, classId) : [];
+  const sectionOptions = classId ? sectionsForClass(classes, classId, sections) : [];
+  const selectedSubject = subjects.find((row) => row.id === subjectId);
+  const lessonOptions = useMemo(() => {
+    if (!subjectId) return [];
+    const name = selectedSubject?.name.trim().toLowerCase();
+    const matched = lessons.filter(
+      (row) => row.subjectId === subjectId || Boolean(name && (row.subjectName ?? "").trim().toLowerCase() === name),
+    );
+    const seen = new Set<string>();
+    return matched.filter((row) => {
+      if (!row.id || seen.has(row.id)) return false;
+      seen.add(row.id);
+      return true;
+    });
+  }, [lessons, subjectId, selectedSubject]);
 
   async function load() {
     setRows(await api<TopicRow[]>("/learning/topics"));
   }
 
   useEffect(() => {
-    Promise.all([api<ClassOption[]>("/classes"), load()])
-      .then(([classRows]) => setClasses(classRows.map((row) => ({ ...row, sections: row.sections ?? [] }))))
+    Promise.all([api<ClassOption[]>("/classes"), api<SectionOption[]>("/sections"), load()])
+      .then(([classRows, sectionRows]) => {
+        setClasses(classRows.map((row) => ({ ...row, sections: row.sections ?? [] })));
+        setSections(sectionRows);
+      })
       .catch((err: Error) => setError(err.message))
       .finally(() => setLoading(false));
   }, []);
@@ -63,20 +149,44 @@ export default function TopicsPage() {
       setSubjects([]);
       return;
     }
-    api<Option[]>(`/subjects?classId=${classId}`)
-      .then(setSubjects)
+    const catalog = api<Option[]>(`/subjects?classId=${encodeURIComponent(classId)}`);
+    const assigned = sectionId
+      ? api<Array<{ classSubjectId: string | null; name: string }>>(
+          `/assigned-subjects?classId=${encodeURIComponent(classId)}&sectionId=${encodeURIComponent(sectionId)}`,
+        )
+      : Promise.resolve([]);
+    Promise.all([catalog, assigned])
+      .then(([classSubjects, assignedRows]) => {
+        const byName = new Map(classSubjects.map((item) => [item.name.trim().toLowerCase(), item]));
+        const fromSection = assignedRows
+          .map((row) => {
+            const match = byName.get(row.name.trim().toLowerCase());
+            const id = row.classSubjectId || match?.id || "";
+            return id ? { id, name: row.name } : null;
+          })
+          .filter((row): row is Option => Boolean(row));
+        const seen = new Set<string>();
+        const list: Option[] = [];
+        for (const row of [...classSubjects, ...fromSection]) {
+          if (!row.id || seen.has(row.id)) continue;
+          seen.add(row.id);
+          list.push(row);
+        }
+        setSubjects(list);
+        setSubjectId((current) => (list.some((item) => item.id === current) ? current : ""));
+      })
       .catch((err: Error) => setError(err.message));
-  }, [classId]);
+  }, [classId, sectionId]);
 
   useEffect(() => {
-    if (!classId || !subjectId) {
+    if (!classId) {
       setLessons([]);
       return;
     }
-    api<Option[]>(`/learning/lessons?classId=${classId}&subjectId=${subjectId}`)
+    api<LessonOption[]>(`/learning/lessons?classId=${encodeURIComponent(classId)}`)
       .then(setLessons)
       .catch((err: Error) => setError(err.message));
-  }, [classId, subjectId]);
+  }, [classId]);
 
   const filtered = useMemo(() => {
     const needle = quick.trim().toLowerCase();
@@ -133,6 +243,11 @@ export default function TopicsPage() {
     setClassId(value);
     setSectionId("");
     setSubjectId("");
+    setLessonId("");
+  }
+
+  function pickSection(value: string) {
+    setSectionId(value);
     setLessonId("");
   }
 
@@ -240,58 +355,49 @@ export default function TopicsPage() {
         <form className="ls-side" onSubmit={(event) => void onSave(event)}>
           <div className="vb-form aq-card">
             <h2>Add Topic</h2>
-            <label>
-              <span className="vb-label">
-                Class <i>*</i>
-              </span>
-              <select className={control} value={classId} onChange={(event) => pickClass(event.target.value)} required>
-                <option value="">Select Class *</option>
-                {classes.map((row) => (
-                  <option key={row.id} value={row.id}>
-                    {row.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              <span className="vb-label">
-                Section <i>*</i>
-              </span>
-              <select className={control} value={sectionId} onChange={(event) => setSectionId(event.target.value)} required>
-                <option value="">Select Section *</option>
-                {sectionOptions.map((row: SectionOption) => (
-                  <option key={row.id} value={row.id}>
-                    {row.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              <span className="vb-label">
-                Subject <i>*</i>
-              </span>
-              <select className={control} value={subjectId} onChange={(event) => pickSubject(event.target.value)} required>
-                <option value="">Select Subject *</option>
-                {subjects.map((row) => (
-                  <option key={row.id} value={row.id}>
-                    {row.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              <span className="vb-label">
-                Lesson <i>*</i>
-              </span>
-              <select className={control} value={lessonId} onChange={(event) => setLessonId(event.target.value)} required>
-                <option value="">Select Lesson *</option>
-                {lessons.map((row) => (
-                  <option key={row.id} value={row.id}>
-                    {row.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <SuggestField
+              label="Class"
+              required
+              value={classId}
+              options={classes}
+              placeholder="Select Class *"
+              empty="No classes found."
+              searchPlaceholder="Search class..."
+              onPick={pickClass}
+            />
+            <SuggestField
+              label="Section"
+              required
+              value={sectionId}
+              options={sectionOptions}
+              placeholder="Select Section *"
+              disabled={!classId}
+              empty="No sections for this class."
+              searchPlaceholder="Search section..."
+              onPick={pickSection}
+            />
+            <SuggestField
+              label="Subject"
+              required
+              value={subjectId}
+              options={subjects}
+              placeholder="Select Subject *"
+              disabled={!classId}
+              empty="No subjects for this class. Assign a subject first."
+              searchPlaceholder="Search subject..."
+              onPick={pickSubject}
+            />
+            <SuggestField
+              label="Lesson"
+              required
+              value={lessonId}
+              options={lessonOptions}
+              placeholder="Select Lesson *"
+              disabled={!classId || !subjectId}
+              empty="No lessons for this class and subject yet. Add them in Lesson Plan → Lesson."
+              searchPlaceholder="Search lesson..."
+              onPick={setLessonId}
+            />
           </div>
 
           <div className="vb-form aq-card">

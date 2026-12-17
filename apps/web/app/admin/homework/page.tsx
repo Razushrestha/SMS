@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { Field, control } from "@/components/auth-card";
 import { ChildPicker } from "@/components/child-picker";
@@ -39,6 +40,8 @@ const emptyForm = {
 };
 
 export default function HomeworkPage() {
+  const search = useSearchParams();
+  const view = search.get("view") === "list" || search.get("view") === "report" ? search.get("view") : "add";
   const { ready, isPortal: isStudent, isParent, me, children, setMe, error: portalError } = usePortalStudent();
   const [classes, setClasses] = useState<ClassOption[]>([]);
   const [sections, setSections] = useState<SectionOption[]>([]);
@@ -237,17 +240,20 @@ export default function HomeworkPage() {
   return (
     <section className="vb-page sec-page">
       <div className="aq-top">
-        <h1>Assignment</h1>
+        <h1>{view === "report" ? "Homework Report" : view === "list" ? "Homework List" : "Add Homework"}</h1>
         <nav className="aq-crumb">
           <Link href="/admin">Dashboard</Link>
           <span>|</span>
-          <span>Study Material</span>
+          <span>Student</span>
           <span>|</span>
-          <strong>Assignment</strong>
+          <span>HomeWork</span>
+          <span>|</span>
+          <strong>{view === "report" ? "Homework Report" : view === "list" ? "Homework List" : "Add Homework"}</strong>
         </nav>
       </div>
       {error ? <p className="esk-login-error">{error}</p> : null}
       <div className="vb-layout">
+        {view === "list" ? null : (
         <form className="vb-form aq-card" onSubmit={(event) => void onSave(event)}>
           <h2>{editing ? "Edit Assignment" : "Add Assignment"}</h2>
           <Field label="Date">
@@ -315,7 +321,9 @@ export default function HomeworkPage() {
             <i className="fa-solid fa-check" /> {busy ? "Saving…" : editing ? "Update Assignment" : "Save Assignment"}
           </button>
         </form>
+        )}
 
+        {view === "add" ? null : (
         <div className="vb-list aq-card sec-list">
           <div className="vb-list-head">
             <h2>Assignment List</h2>
@@ -433,6 +441,7 @@ export default function HomeworkPage() {
             </div>
           </div>
         </div>
+        )}
       </div>
     </section>
   );
