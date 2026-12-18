@@ -688,6 +688,7 @@ export const feeStructures = pgTable(
       .notNull()
       .references(() => tenants.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
+    description: text("description").notNull().default(""),
     categoryId: uuid("category_id")
       .notNull()
       .references(() => feeCategories.id, { onDelete: "restrict" }),
@@ -767,6 +768,30 @@ export const feeMethods = pgTable(
     active: boolean("active").notNull().default(true),
   },
   (table) => [uniqueIndex("fee_method_code").on(table.tenantId, table.code)],
+);
+
+export const feeBankPayments = pgTable(
+  "fee_bank_payments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    studentId: uuid("student_id")
+      .notNull()
+      .references(() => students.id, { onDelete: "cascade" }),
+    paidOn: date("paid_on").notNull(),
+    amount: numeric("amount", { precision: 12, scale: 2 }).notNull(),
+    note: text("note").notNull().default(""),
+    transactionRef: text("transaction_ref").notNull().default(""),
+    fileName: text("file_name").notNull().default(""),
+    fileData: text("file_data").notNull().default(""),
+    status: text("status").notNull().default("pending"),
+    decidedBy: uuid("decided_by").references(() => users.id, { onDelete: "set null" }),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("fee_bank_payments_tenant_date").on(table.tenantId, table.paidOn)],
 );
 
 export const feeDiscounts = pgTable(

@@ -108,6 +108,16 @@ export class FinanceController {
     return this.finance.sendReminder(user.tenantId, studentId, body);
   }
 
+  @Get("fees/carry")
+  carryList(
+    @CurrentUser() user: AuthUser,
+    @Query("classId") classId?: string,
+    @Query("sectionId") sectionId?: string,
+    @Query("month") month?: string,
+  ) {
+    return this.finance.listCarryForward(user.tenantId, { classId, sectionId, month });
+  }
+
   @Post("fees/carry")
   carry(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
     return this.finance.carryForward(user.tenantId, body);

@@ -93,6 +93,26 @@ export class FeesDeskController {
     return this.fees.saveMethod(user.tenantId, body, id);
   }
 
+  @Get("fees/bank-payments")
+  bankPayments(@CurrentUser() user: AuthUser, @Query() query: Record<string, string | undefined>) {
+    return this.fees.listBankPayments(user, query);
+  }
+
+  @Post("fees/bank-payments")
+  createBankPayment(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.fees.createBankPayment(user, body);
+  }
+
+  @Get("fees/bank-payments/:id")
+  bankPayment(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.fees.getBankPayment(user, id);
+  }
+
+  @Patch("fees/bank-payments/:id")
+  decideBankPayment(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: Record<string, unknown>) {
+    return this.fees.decideBankPayment(user.tenantId, id, body, user);
+  }
+
   @Get("fees/installments")
   installments(@CurrentUser() user: AuthUser) {
     return this.fees.listInstallments(user.tenantId);

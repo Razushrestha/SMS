@@ -4,6 +4,7 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  forwardRef,
 } from "@nestjs/common";
 import {
   accountHeads,
@@ -146,7 +147,7 @@ export class FinanceService {
   constructor(
     @Inject(DB) private readonly db: Database,
     private readonly audit: AuditService,
-    private readonly feesDesk: FeesService,
+    @Inject(forwardRef(() => FeesService)) private readonly feesDesk: FeesService,
   ) {}
 
   listHeads(tenantId: string) {
@@ -622,6 +623,7 @@ export class FinanceService {
         name: students.name,
         className: classes.name,
         classId: students.classId,
+        sectionId: students.sectionId,
         monthlyFee: classes.monthlyFee,
         discountPercent: students.discountPercent,
         discountType: students.discountType,
@@ -1196,6 +1198,10 @@ export class FinanceService {
         receiptNo: feeInvoices.receiptNo,
         feeMonth: feeInvoices.feeMonth,
         total: feeInvoices.total,
+        discount: feeInvoices.discount,
+        fine: feeInvoices.fine,
+        lateFine: feeInvoices.lateFine,
+        issuedOn: feeInvoices.issuedOn,
         studentId: feeInvoices.studentId,
         registrationNo: students.registrationNo,
         name: students.name,
@@ -1219,8 +1225,36 @@ export class FinanceService {
     const result = [];
     for (const row of rows) {
       const paid = await this.deposited(tenantId, row.studentId, row.feeMonth);
-      const owing = Math.round((Number(row.total) - paid) * 100) / 100;
-      result.push({ id: row.id, receiptNo: row.receiptNo, registrationNo: row.registrationNo, name: row.name, className: row.className, month: row.feeMonth, total: row.total, deposited: money(paid), owing: money(owing), status: row.status });
+      const amount = Math.round((Number(row.total) + Number(row.discount)) * 100) / 100;
+      const fine = Math.round((Number(row.lateFine) || 0) * 100) / 100;
+      const owing = Math.round((Number(row.total) + fine - paid) * 100) / 100;
+      const stored = row.status;
+      const status =
+        stored === "cancelled"
+          ? "cancelled"
+          : owing <= 0.001
+            ? "paid"
+            : paid <= 0
+              ? "unpaid"
+              : "partial";
+      result.push({
+        id: row.id,
+        receiptNo: row.receiptNo,
+        registrationNo: row.registrationNo,
+        name: row.name,
+        className: row.className,
+        month: row.feeMonth,
+        issuedOn: row.issuedOn,
+        total: row.total,
+        amount: money(amount),
+        waiver: money(Number(row.discount) || 0),
+        fine: money(fine),
+        paid: money(paid),
+        balance: money(Math.max(owing, 0)),
+        deposited: money(paid),
+        owing: money(owing),
+        status,
+      });
     }
     return result;
   }
@@ -1237,6 +1271,14 @@ export class FinanceService {
     if (deposit > Number(invoice.owing)) throw new BadRequestException("Deposit is more than the amount owing.");
     const payment = await this.collectFee(tenantId, { registration: invoice.registrationNo, month: invoice.month, date: required(body.date, "Date"), deposit: String(deposit) }, actor);
     return { receiptNo: invoice.receiptNo, name: invoice.name, month: invoice.month, total: invoice.total, deposit: payment.deposit, due: payment.due };
+  }
+
+  async listCarryForward(tenantId: string, filters: { classId?: string; sectionId?: string; month?: string }) {
+    const classId = required(filters.classId, "Class");
+    const sectionId = required(filters.sectionId, "Section");
+    const month = monthKey(filters.month);
+    const rows = await this.defaulters(tenantId, month);
+    return rows.filter((row) => row.classId === classId && row.sectionId === sectionId);
   }
 
   async carryForward(tenantId: string, body: Record<string, unknown>) {
@@ -1329,7 +1371,7 @@ export class FinanceService {
             status: "unpaid",
           })
           .returning();
-        const extras = await this.feesDesk.extraStructures(tenantId, student.classId, context.month);
+        const extras = (await this.feesDesk.extraStructures(tenantId, student.classId, context.month)).filter((item) => Number(item.amount) > 0);
         if (extras.length) {
           await this.db.insert(feeInvoiceItems).values(extras.map((item) => ({ invoiceId: row.id, categoryId: item.categoryId, name: item.name, amount: item.amount })));
         }

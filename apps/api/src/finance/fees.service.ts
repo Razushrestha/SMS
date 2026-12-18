@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, forwardRef } from "@nestjs/common";
 import {
   accountHeads,
   classes,
@@ -8,6 +8,7 @@ import {
   feeInstallmentPlans,
   feeInvoiceItems,
   feeInvoices,
+  feeBankPayments,
   feeMethods,
   feePayments,
   feeRefunds,
@@ -26,6 +27,7 @@ import type { AuthUser } from "../auth/current-user.decorator";
 import { linkedStudentIds } from "../auth/children";
 import { AuditService, type Actor } from "../audit/audit.service";
 import { DB } from "../db/db.module";
+import { FinanceService } from "./finance.service";
 
 const DEFAULT_CATEGORIES = [
   ["Admission Fee", "one_time"],
@@ -95,6 +97,7 @@ export class FeesService {
   constructor(
     @Inject(DB) private readonly db: Database,
     private readonly audit: AuditService,
+    @Inject(forwardRef(() => FinanceService)) private readonly finance: FinanceService,
   ) {}
 
   async overview(tenantId: string, query: Record<string, string | undefined>) {
@@ -251,7 +254,7 @@ export class FeesService {
   }
 
   async saveCategory(tenantId: string, body: Record<string, unknown>, id?: string) {
-    const name = required(body.name, "Category name");
+    const name = required(body.name, "Name");
     const kind = body.kind === "one_time" ? "one_time" : "recurring";
     const description = typeof body.description === "string" ? body.description.trim() : "";
     const defaultAmount = money(Number(body.defaultAmount || 0));
@@ -280,7 +283,7 @@ export class FeesService {
 
   async deleteCategory(tenantId: string, id: string) {
     const [used] = await this.db.select({ id: feeStructures.id }).from(feeStructures).where(and(eq(feeStructures.categoryId, id), eq(feeStructures.tenantId, tenantId))).limit(1);
-    if (used) throw new ConflictException("This category is used on a fee structure. Deactivate it instead.");
+    if (used) throw new ConflictException("This fees group is used on a fee type. Remove it from fee types first.");
     const [row] = await this.db.delete(feeCategories).where(and(eq(feeCategories.id, id), eq(feeCategories.tenantId, tenantId))).returning({ id: feeCategories.id });
     if (!row) throw new NotFoundException("Category not found");
     return { ok: true };
@@ -292,6 +295,7 @@ export class FeesService {
       .select({
         id: feeStructures.id,
         name: feeStructures.name,
+        description: feeStructures.description,
         categoryId: feeStructures.categoryId,
         categoryName: feeCategories.name,
         classId: feeStructures.classId,
@@ -315,8 +319,9 @@ export class FeesService {
 
   async saveStructure(tenantId: string, body: Record<string, unknown>, id?: string) {
     const values = {
-      name: required(body.name, "Fee name"),
-      categoryId: required(body.categoryId, "Category"),
+      name: required(body.name, "Name"),
+      description: typeof body.description === "string" ? body.description.trim() : "",
+      categoryId: required(body.categoryId, "Fees Group"),
       classId: typeof body.classId === "string" && body.classId ? body.classId : null,
       amount: money(Number(body.amount || 0)),
       frequency: this.frequency(body.frequency),
@@ -421,6 +426,151 @@ export class FeesService {
     }
     const [row] = await this.db.insert(feeMethods).values({ tenantId, code, name, instructions, active }).returning();
     return row;
+  }
+
+  async listBankPayments(user: AuthUser, query: Record<string, string | undefined>) {
+    const from = query.from && /^\d{4}-\d{2}-\d{2}$/.test(query.from) ? query.from : "";
+    const to = query.to && /^\d{4}-\d{2}-\d{2}$/.test(query.to) ? query.to : "";
+    const classId = query.classId?.trim() || "";
+    const sectionId = query.sectionId?.trim() || "";
+    const status = query.status === "approved" || query.status === "rejected" || query.status === "pending" ? query.status : "";
+    const linked = await linkedStudentIds(this.db, user);
+    const scoped = user.role === "student" || user.role === "parent";
+    if (scoped && linked.size === 0) return [];
+    const rows = await this.db
+      .select({
+        id: feeBankPayments.id,
+        studentId: feeBankPayments.studentId,
+        studentName: students.name,
+        className: classes.name,
+        paidOn: feeBankPayments.paidOn,
+        amount: feeBankPayments.amount,
+        note: feeBankPayments.note,
+        transactionRef: feeBankPayments.transactionRef,
+        fileName: feeBankPayments.fileName,
+        fileData: feeBankPayments.fileData,
+        status: feeBankPayments.status,
+      })
+      .from(feeBankPayments)
+      .innerJoin(students, eq(students.id, feeBankPayments.studentId))
+      .innerJoin(classes, eq(classes.id, students.classId))
+      .where(
+        and(
+          eq(feeBankPayments.tenantId, user.tenantId),
+          ...(from ? [gte(feeBankPayments.paidOn, from)] : []),
+          ...(to ? [lte(feeBankPayments.paidOn, to)] : []),
+          ...(classId ? [eq(students.classId, classId)] : []),
+          ...(sectionId ? [eq(students.sectionId, sectionId)] : []),
+          ...(status ? [eq(feeBankPayments.status, status)] : []),
+          ...(scoped ? [inArray(feeBankPayments.studentId, [...linked])] : []),
+        ),
+      )
+      .orderBy(desc(feeBankPayments.paidOn), asc(students.name));
+    return rows.map(({ fileData, ...row }) => ({ ...row, hasFile: Boolean(fileData) }));
+  }
+
+  async getBankPayment(user: AuthUser, id: string) {
+    const [row] = await this.db
+      .select({
+        id: feeBankPayments.id,
+        studentId: feeBankPayments.studentId,
+        studentName: students.name,
+        className: classes.name,
+        paidOn: feeBankPayments.paidOn,
+        amount: feeBankPayments.amount,
+        note: feeBankPayments.note,
+        transactionRef: feeBankPayments.transactionRef,
+        fileName: feeBankPayments.fileName,
+        fileData: feeBankPayments.fileData,
+        status: feeBankPayments.status,
+      })
+      .from(feeBankPayments)
+      .innerJoin(students, eq(students.id, feeBankPayments.studentId))
+      .innerJoin(classes, eq(classes.id, students.classId))
+      .where(and(eq(feeBankPayments.id, id), eq(feeBankPayments.tenantId, user.tenantId)))
+      .limit(1);
+    if (!row) throw new NotFoundException("Bank payment not found");
+    const linked = await linkedStudentIds(this.db, user);
+    if ((user.role === "student" || user.role === "parent") && !linked.has(row.studentId)) {
+      throw new NotFoundException("Bank payment not found");
+    }
+    return { ...row, hasFile: Boolean(row.fileData) };
+  }
+
+  async createBankPayment(user: AuthUser, body: Record<string, unknown>) {
+    const studentId = required(body.studentId, "Student");
+    const linked = await linkedStudentIds(this.db, user);
+    if ((user.role === "student" || user.role === "parent") && !linked.has(studentId)) {
+      throw new BadRequestException("Choose one of your linked students.");
+    }
+    const [person] = await this.db
+      .select({ id: students.id })
+      .from(students)
+      .where(and(eq(students.id, studentId), eq(students.tenantId, user.tenantId)))
+      .limit(1);
+    if (!person) throw new NotFoundException("Student not found");
+    const amount = money(Number(body.amount || 0));
+    if (Number(amount) <= 0) throw new BadRequestException("Amount must be greater than zero");
+    const paidOn = typeof body.paidOn === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.paidOn) ? body.paidOn : "";
+    if (!paidOn) throw new BadRequestException("Date is required.");
+    const fileData = typeof body.fileData === "string" ? body.fileData.trim() : "";
+    if (fileData && fileData.length > 700_000) throw new BadRequestException("Slip must be 500 KB or smaller.");
+    const [row] = await this.db
+      .insert(feeBankPayments)
+      .values({
+        tenantId: user.tenantId,
+        studentId,
+        paidOn,
+        amount,
+        note: typeof body.note === "string" ? body.note.trim() : "",
+        transactionRef: typeof body.transactionRef === "string" ? body.transactionRef.trim() : "",
+        fileName: typeof body.fileName === "string" ? body.fileName.trim() : "",
+        fileData,
+        status: "pending",
+      })
+      .returning();
+    return { ...row, fileData: undefined, hasFile: Boolean(fileData) };
+  }
+
+  async decideBankPayment(tenantId: string, id: string, body: Record<string, unknown>, actor: AuthUser) {
+    const status = body.status === "approved" ? "approved" : body.status === "rejected" ? "rejected" : "";
+    if (!status) throw new BadRequestException("Choose Approve or Reject.");
+    const [row] = await this.db.select().from(feeBankPayments).where(and(eq(feeBankPayments.id, id), eq(feeBankPayments.tenantId, tenantId))).limit(1);
+    if (!row) throw new NotFoundException("Bank payment not found");
+    if (row.status !== "pending") throw new ConflictException("This bank payment is already decided.");
+    if (status === "approved") {
+      const [person] = await this.db
+        .select({ registrationNo: students.registrationNo })
+        .from(students)
+        .where(and(eq(students.id, row.studentId), eq(students.tenantId, tenantId)))
+        .limit(1);
+      if (person) {
+        const month = row.paidOn.slice(0, 7);
+        const preview = await this.finance.feePreview(tenantId, person.registrationNo, month);
+        const deposit = Math.min(Number(row.amount), Number(preview.total));
+        if (deposit > 0) {
+          await this.finance.collectFee(
+            tenantId,
+            {
+              registration: person.registrationNo,
+              month,
+              date: row.paidOn,
+              deposit: String(deposit),
+              method: "bank",
+              reference: row.transactionRef,
+              remarks: row.note,
+            },
+            actor,
+          );
+        }
+      }
+    }
+    const [updated] = await this.db
+      .update(feeBankPayments)
+      .set({ status, decidedBy: actor.id, decidedAt: new Date() })
+      .where(eq(feeBankPayments.id, id))
+      .returning();
+    return { ...updated, fileData: undefined, hasFile: Boolean(updated.fileData) };
   }
 
   async listInstallments(tenantId: string) {
@@ -761,7 +911,9 @@ export class FeesService {
       })
       .from(feeStructures)
       .where(and(eq(feeStructures.tenantId, tenantId), eq(feeStructures.active, true)));
-    return rows.filter((row) => (!row.classId || row.classId === classId) && this.structureApplies(row.frequency, row.billMonth, month));
+    return rows.filter(
+      (row) => Number(row.amount) > 0 && (!row.classId || row.classId === classId) && this.structureApplies(row.frequency, row.billMonth, month),
+    );
   }
 
   private async applyStudentDiscount(tenantId: string, row: typeof feeDiscounts.$inferSelect) {

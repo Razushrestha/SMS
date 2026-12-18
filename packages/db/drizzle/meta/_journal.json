@@ -680,6 +680,20 @@
       "when": 1802100000000,
       "tag": "0096_incident_comments",
       "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "version": "7",
+      "when": 1802200000000,
+      "tag": "0097_fee_type_description",
+      "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "7",
+      "when": 1802300000000,
+      "tag": "0098_fee_bank_payments",
+      "breakpoints": true
     }
   ]
 }

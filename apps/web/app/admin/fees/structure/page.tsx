@@ -1,198 +1,337 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, useEffect, useState } from "react";
-import { Field, control } from "@/components/auth-card";
-import { FilterCard, PageChrome } from "@/components/page-chrome";
-import { api, type Institute } from "@/lib/api";
+import { FormEvent, useEffect, useMemo, useState } from "react";
+import { control } from "@/components/auth-card";
+import { SearchSelect } from "@/components/search-select";
+import { api } from "@/lib/api";
+import { isSchoolTitle, SCHOOL_TITLE_ERROR } from "@/lib/school-title";
+import { FEES_PAGE_SIZE as PAGE_SIZE } from "@/lib/fees";
+import { materialCsv } from "@/lib/study-materials";
 
+type Group = { id: string; name: string };
 type Row = {
-  className: string;
-  monthlyFee: string;
-  admission: string;
-  registration: string;
-  art: string;
-  transport: string;
-  books: string;
-  uniform: string;
-  fine: string;
-  others: string;
-  total: string;
+  id: string;
+  name: string;
+  description: string;
+  categoryId: string;
+  categoryName: string;
+  classId: string | null;
+  amount: string;
+  frequency: string;
+  dueDay: number;
+  lateFineType: string;
+  lateFineValue: string;
+  graceDays: number;
+  installments: boolean;
+  billMonth: string | null;
+  active: boolean;
 };
 
-type Plan = { id: string; name: string; categoryId: string; categoryName: string; classId: string | null; className: string | null; amount: string; frequency: string; dueDay: number; active: boolean };
-type Category = { id: string; name: string };
-type ClassRow = { id: string; name: string };
+type SortKey = "name" | "group" | "description";
 
-function thisMonth() {
-  const date = new Date();
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
-}
-
-export default function FeeStructurePage() {
-  const [rows, setRows] = useState<Row[] | null>(null);
-  const [month, setMonth] = useState(thisMonth());
-  const [institute, setInstitute] = useState<Institute | null>(null);
+export default function FeesTypePage() {
+  const [rows, setRows] = useState<Row[]>([]);
+  const [groups, setGroups] = useState<Group[]>([]);
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [groupId, setGroupId] = useState("");
+  const [editing, setEditing] = useState<Row | null>(null);
+  const [quick, setQuick] = useState("");
+  const [page, setPage] = useState(1);
+  const [sortKey, setSortKey] = useState<SortKey>("name");
+  const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [error, setError] = useState("");
-  const [plans, setPlans] = useState<Plan[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [classes, setClasses] = useState<ClassRow[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [menuId, setMenuId] = useState<string | null>(null);
+
+  async function load() {
+    const [plans, categories] = await Promise.all([api<Row[]>("/fees/plans"), api<Group[]>("/fees/categories")]);
+    setRows(plans);
+    setGroups(categories);
+  }
 
   useEffect(() => {
-    Promise.all([
-      api<{ institute: Institute }>("/institute").then((profile) => setInstitute(profile.institute)),
-      api<Plan[]>("/fees/plans").then(setPlans),
-      api<Category[]>("/fees/categories").then(setCategories),
-      api<ClassRow[]>("/classes").then(setClasses),
-    ]).catch((err: Error) => setError(err.message));
+    load().catch((err: Error) => setError(err.message));
   }, []);
 
-  async function onSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const nextMonth = String(new FormData(event.currentTarget).get("month"));
-    setMonth(nextMonth);
-    setError("");
-    try {
-      const result = await api<{ rows: Row[] }>(`/fees/structure?month=${nextMonth}`);
-      setRows(result.rows);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load the fee structure");
+  const filtered = useMemo(() => {
+    const needle = quick.trim().toLowerCase();
+    const list = needle
+      ? rows.filter((row) => `${row.name} ${row.categoryName} ${row.description}`.toLowerCase().includes(needle))
+      : rows.slice();
+    const dir = sortDir === "asc" ? 1 : -1;
+    return list.sort((a, b) => {
+      const left = sortKey === "group" ? a.categoryName : sortKey === "description" ? a.description : a.name;
+      const right = sortKey === "group" ? b.categoryName : sortKey === "description" ? b.description : b.name;
+      return left.localeCompare(right, undefined, { numeric: true }) * dir;
+    });
+  }, [rows, quick, sortKey, sortDir]);
+
+  const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const visible = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+
+  useEffect(() => {
+    if (page > pages) setPage(1);
+  }, [page, pages]);
+
+  function toggleSort(key: SortKey) {
+    if (sortKey === key) setSortDir((dir) => (dir === "asc" ? "desc" : "asc"));
+    else {
+      setSortKey(key);
+      setSortDir("asc");
     }
   }
 
+  function sortHead(key: SortKey, label: string) {
+    const icon = sortKey !== key ? "fa-sort" : sortDir === "asc" ? "fa-sort-up" : "fa-sort-down";
+    return (
+      <button className="sec-sort" type="button" onClick={() => toggleSort(key)}>
+        {label} <i className={`fa-solid ${icon}`} />
+      </button>
+    );
+  }
+
+  function resetForm() {
+    setEditing(null);
+    setName("");
+    setDescription("");
+    setGroupId("");
+  }
+
+  async function onSave(event: FormEvent) {
+    event.preventDefault();
+    const title = name.trim();
+    if (!title) {
+      setError("Name is required.");
+      return;
+    }
+    if (!isSchoolTitle(title)) {
+      setError(SCHOOL_TITLE_ERROR);
+      return;
+    }
+    if (!groupId) {
+      setError("Fees Group is required.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const body = JSON.stringify({
+        name: title,
+        description: description.trim(),
+        categoryId: groupId,
+        classId: editing?.classId ?? "",
+        amount: editing?.amount ?? "0",
+        frequency: editing?.frequency ?? "monthly",
+        dueDay: editing?.dueDay ?? 10,
+        lateFineType: editing?.lateFineType ?? "none",
+        lateFineValue: editing?.lateFineValue ?? "0",
+        graceDays: editing?.graceDays ?? 0,
+        installments: editing?.installments ?? false,
+        billMonth: editing?.billMonth ?? "",
+        active: editing?.active ?? true,
+      });
+      if (editing) await api(`/fees/plans/${editing.id}`, { method: "PATCH", body });
+      else await api("/fees/plans", { method: "POST", body });
+      await load();
+      resetForm();
+      setMenuId(null);
+      setPage(1);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save the fees type.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function editItem(row: Row) {
+    setEditing(row);
+    setName(row.name);
+    setDescription(row.description ?? "");
+    setGroupId(row.categoryId);
+    setMenuId(null);
+  }
+
+  async function deleteItem(row: Row) {
+    if (!confirm(`Delete ${row.name}?`)) return;
+    setError("");
+    try {
+      await api(`/fees/plans/${row.id}`, { method: "DELETE" });
+      await load();
+      if (editing?.id === row.id) resetForm();
+      setMenuId(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not delete the fees type.");
+    }
+  }
+
+  function exportRows(format: "copy" | "excel" | "csv") {
+    materialCsv(
+      [["Name", "Fees Group", "Description"], ...filtered.map((row) => [row.name, row.categoryName, row.description || ""])],
+      format,
+      "fees-type",
+    );
+  }
+
   return (
-    <PageChrome
-      icon="fa-light fa-sitemap"
-      crumbs={[{ label: "Fee Configuration", href: "/admin/fees/structure" }, { label: "Fee Structure" }]}
-      actions={<Link className="esk-btn-ghost print:hidden" href="/admin/fees">Collect fees</Link>}
-    >
-      <p className="mb-3 max-w-2xl text-sm text-[var(--esk-muted)] print:hidden">Class monthly fee plus the particular that applies to the whole class. Student discounts and previous balances are added on the invoice.</p>
-      <div className="print:hidden">
-        <FilterCard>
-          <form className="contents" onSubmit={onSubmit}>
-            <Field label="Month"><input className={control} name="month" type="month" defaultValue={thisMonth()} required /></Field>
-            <button className="esk-btn-primary mb-1" type="submit"><i className="fa-light fa-list" /> Show</button>
-          </form>
-        </FilterCard>
+    <section className="vb-page sec-page uc-page ls-page ct-page scat-page fg-page ft-page">
+      <div className="aq-top print:hidden">
+        <h1>Fees Type</h1>
+        <nav className="aq-crumb">
+          <Link href="/admin">Dashboard</Link>
+          <span>|</span>
+          <span>Fees</span>
+          <span>|</span>
+          <strong>Fees Type</strong>
+        </nav>
       </div>
-      {error ? <p className="text-sm text-red-600 print:hidden">{error}</p> : null}
-      {rows ? (
-        <div className="mt-4 space-y-3">
-          <div className="flex justify-end print:hidden">
-            <button className="esk-btn-primary" type="button" onClick={() => window.print()} disabled={!rows.length}>
-              <i className="fa-light fa-print" /> Print
-            </button>
-          </div>
-          {rows.length === 0 ? (
-            <div className="esk-empty">
-              <div><i className="fa-light fa-sitemap" /></div>
-              <h5>No Classes Yet</h5>
-              <p>Add classes before viewing fee structure.</p>
+      {error ? <p className="esk-login-error print:hidden">{error}</p> : null}
+
+      <div className="vb-layout">
+        <form className="ls-side print:hidden" onSubmit={(event) => void onSave(event)}>
+          <div className="vb-form aq-card scat-form">
+            <h2>{editing ? "Edit Fees Type" : "Add Fees Type"}</h2>
+            <label>
+              <span className="vb-label">
+                Name <i>*</i>
+              </span>
+              <input className={control} value={name} onChange={(event) => setName(event.target.value)} required />
+            </label>
+            <div>
+              <span className="vb-label">
+                Fees Group <i>*</i>
+              </span>
+              <SearchSelect
+                value={groupId}
+                onChange={setGroupId}
+                options={groups.map((group) => ({ value: group.id, label: group.name }))}
+                placeholder="Fees Group"
+                heading="Fees Group"
+              />
             </div>
-          ) : (
-            <article className="esk-report-doc">
-              <header className="esk-letter-head">
-                {institute?.logoUrl ? <img alt="" src={institute.logoUrl} /> : <i className="fa-light fa-sitemap text-2xl text-[var(--esk-purple)]" />}
-                <div>
-                  <h2>Fee structure</h2>
-                  <p>{institute?.name ?? "School"} · {month}</p>
-                </div>
-              </header>
-              <div className="overflow-x-auto">
-                <table className="esk-receipt-table">
-                  <thead>
-                    <tr>
-                      {["Class", "Monthly", "Admission", "Registration", "Art", "Transport", "Books", "Uniform", "Fine", "Others", "Total"].map((label) => (
-                        <th key={label}>{label}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rows.map((row) => (
-                      <tr key={row.className}>
-                        <td>{row.className}</td>
-                        <td>{row.monthlyFee}</td>
-                        <td>{row.admission}</td>
-                        <td>{row.registration}</td>
-                        <td>{row.art}</td>
-                        <td>{row.transport}</td>
-                        <td>{row.books}</td>
-                        <td>{row.uniform}</td>
-                        <td>{row.fine}</td>
-                        <td>{row.others}</td>
-                        <td>{row.total}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </article>
-          )}
-        </div>
-      ) : null}
-      <div className="fm-split print:hidden mt-6">
-        <form
-          className="fm-form"
-          onSubmit={async (event) => {
-            event.preventDefault();
-            setError("");
-            try {
-              await api("/fees/plans", { method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(event.currentTarget).entries())) });
-              event.currentTarget.reset();
-              setPlans(await api<Plan[]>("/fees/plans"));
-            } catch (err) {
-              setError(err instanceof Error ? err.message : "Could not save the structure");
-            }
-          }}
-        >
-          <h3>Named fee structures</h3>
-          <p className="fm-hint">Changing a structure does not rewrite invoices already issued.</p>
-          <label>Fee name<input name="name" required /></label>
-          <label>Category
-            <select name="categoryId" required>
-              <option value="">Select</option>
-              {categories.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </select>
-          </label>
-          <label>Class
-            <select name="classId">
-              <option value="">All classes</option>
-              {classes.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </select>
-          </label>
-          <label>Amount<input name="amount" type="number" min="0" step="0.01" required /></label>
-          <label>Frequency
-            <select name="frequency" defaultValue="monthly">
-              <option value="monthly">Monthly</option>
-              <option value="quarterly">Quarterly</option>
-              <option value="half_yearly">Half-yearly</option>
-              <option value="yearly">Yearly</option>
-              <option value="one_time">One-time</option>
-            </select>
-          </label>
-          <label>Due day<input name="dueDay" type="number" min="1" max="28" defaultValue={10} /></label>
-          <button className="esk-btn-primary" type="submit">Save structure</button>
+            <label>
+              <span className="vb-label">Description</span>
+              <textarea className={`${control} fg-desc`} rows={5} value={description} onChange={(event) => setDescription(event.target.value)} />
+            </label>
+            <div className="fg-save">
+              <button className="esk-btn-primary vb-save" type="submit" disabled={busy}>
+                <i className="fa-solid fa-check" /> {busy ? "SAVING…" : "SAVE"}
+              </button>
+              {editing ? (
+                <button className="aq-cancel" type="button" onClick={resetForm}>
+                  CANCEL
+                </button>
+              ) : null}
+            </div>
+          </div>
         </form>
-        <section className="fm-table">
-          <table>
-            <thead><tr><th>Name</th><th>Category</th><th>Class</th><th>Amount</th><th>Frequency</th><th /></tr></thead>
-            <tbody>
-              {plans.length === 0 ? <tr><td colSpan={6}>No named structures yet. Class monthly fees still apply.</td></tr> : plans.map((plan) => (
-                <tr key={plan.id}>
-                  <td>{plan.name}</td>
-                  <td>{plan.categoryName}</td>
-                  <td>{plan.className || "All"}</td>
-                  <td>{plan.amount}</td>
-                  <td>{plan.frequency}</td>
-                  <td>
-                    <button type="button" onClick={() => api(`/fees/plans/${plan.id}/duplicate`, { method: "POST" }).then(() => api<Plan[]>("/fees/plans").then(setPlans))}>Duplicate</button>
-                  </td>
+
+        <div className="vb-list aq-card sec-list sm-list ct-list">
+          <div className="sm-list-head print:hidden">
+            <h2>Fees Type List</h2>
+            <label className="aq-quick">
+              <i className="fa-solid fa-magnifying-glass" />
+              <input
+                value={quick}
+                onChange={(event) => {
+                  setQuick(event.target.value);
+                  setPage(1);
+                }}
+                placeholder="SEARCH"
+              />
+            </label>
+            <div className="vb-exports">
+              <button type="button" title="Copy" onClick={() => exportRows("copy")}>
+                <i className="fa-light fa-copy" />
+              </button>
+              <button type="button" title="Excel" onClick={() => exportRows("excel")}>
+                <i className="fa-light fa-file-excel" />
+              </button>
+              <button type="button" title="CSV" onClick={() => exportRows("csv")}>
+                <i className="fa-light fa-file-csv" />
+              </button>
+              <button type="button" title="PDF" onClick={() => window.print()}>
+                <i className="fa-light fa-file-pdf" />
+              </button>
+              <button type="button" title="Print" onClick={() => window.print()}>
+                <i className="fa-light fa-print" />
+              </button>
+            </div>
+          </div>
+          <Link className="os-fab print:hidden" href="/admin" title="Dashboard">
+            <i className="fa-solid fa-house" />
+          </Link>
+          <div className="esk-table-scroll">
+            <table className="esk-table aq-table vb-table">
+              <thead>
+                <tr>
+                  <th>{sortHead("name", "Name")}</th>
+                  <th>{sortHead("group", "Fees Group")}</th>
+                  <th>{sortHead("description", "Description")}</th>
+                  <th>
+                    <span className="sec-sort">
+                      Action <i className="fa-solid fa-sort" />
+                    </span>
+                  </th>
                 </tr>
+              </thead>
+              <tbody>
+                {visible.length === 0 ? (
+                  <tr>
+                    <td colSpan={4}>&nbsp;</td>
+                  </tr>
+                ) : (
+                  visible.map((row) => (
+                    <tr className={menuId === row.id ? "is-open" : undefined} key={row.id}>
+                      <td>{row.name}</td>
+                      <td>{row.categoryName}</td>
+                      <td>{row.description || "—"}</td>
+                      <td>
+                        <div className="sec-pick">
+                          <button className="cl-select" type="button" onClick={() => setMenuId((current) => (current === row.id ? null : row.id))}>
+                            Select <i className="fa-solid fa-chevron-down" />
+                          </button>
+                          {menuId === row.id ? (
+                            <div className="sec-menu">
+                              <button type="button" onClick={() => editItem(row)}>
+                                Edit
+                              </button>
+                              <button type="button" onClick={() => void deleteItem(row)}>
+                                Delete
+                              </button>
+                            </div>
+                          ) : null}
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+            {visible.length === 0 ? <p className="sm-empty-msg">No Data Available In Table</p> : null}
+          </div>
+          <div className="aq-pager print:hidden">
+            <span>
+              Showing {filtered.length === 0 ? 0 : (page - 1) * PAGE_SIZE + 1} to {Math.min(page * PAGE_SIZE, filtered.length)} of {filtered.length}{" "}
+              entries
+            </span>
+            <div>
+              <button type="button" disabled={page <= 1} onClick={() => setPage((n) => n - 1)} aria-label="Previous">
+                ‹
+              </button>
+              {Array.from({ length: pages }, (_, index) => index + 1).map((n) => (
+                <button className={n === page ? "is-on" : undefined} key={n} type="button" onClick={() => setPage(n)}>
+                  {n}
+                </button>
               ))}
-            </tbody>
-          </table>
-        </section>
+              <button type="button" disabled={page >= pages} onClick={() => setPage((n) => n + 1)} aria-label="Next">
+                ›
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
-    </PageChrome>
+    </section>
   );
 }

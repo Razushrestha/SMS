@@ -148,6 +148,10 @@ export function canCall(role: string, method: string, path: string) {
   if (method === "GET" && (clean === "/fees/slip" || clean === "/fees/portal")) {
     return canOpen(role, "/admin/fees") || canOpen(role, "/admin/fees/slips") || canOpen(role, "/admin/fees/portal");
   }
+  if (clean === "/fees/bank-payments" || clean.startsWith("/fees/bank-payments/")) {
+    if (role === "student" || role === "parent") return method === "GET" || method === "POST";
+    return canOpen(role, "/admin/fees");
+  }
   if (role === "parent" && method !== "GET" && (clean === "/messages" || clean.startsWith("/messages/") || clean === "/gps" || clean.startsWith("/gps/"))) {
     if (clean === "/messages" || /^\/messages\/[^/]+$/.test(clean) || /^\/messages\/[^/]+\/archive$/.test(clean)) {
       if (method === "POST" && clean === "/messages") return false;

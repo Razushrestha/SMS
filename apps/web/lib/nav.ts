@@ -154,8 +154,8 @@ export const nav: NavItem[] = [
       { label: "Fees Group", href: "/admin/fees/categories" },
       { label: "Fees Type", href: "/admin/fees/structure" },
       { label: "Fees Invoice", href: "/admin/fees/invoices" },
-      { label: "Bank Payment", href: "/admin/fees/methods" },
-      { label: "Fees Carry Forward", href: "/admin/fees/settings" },
+      { label: "Bank Payment", href: "/admin/fees/bank" },
+      { label: "Fees Carry Forward", href: "/admin/fees/carry" },
     ],
   },
   {
@@ -244,8 +244,8 @@ export const nav: NavItem[] = [
     label: "Fee Configuration",
     icon: "fa-light fa-sliders",
     children: [
-      { label: "Fee Categories", href: "/admin/fees/categories" },
-      { label: "Fee Structure", href: "/admin/fees/structure" },
+      { label: "Fees Group", href: "/admin/fees/categories" },
+      { label: "Fees Type", href: "/admin/fees/structure" },
       { label: "Fee Installments & Due Dates", href: "/admin/fees/installments" },
       { label: "Payment Methods", href: "/admin/fees/methods" },
       { label: "Fee Settings", href: "/admin/fees/settings" },
