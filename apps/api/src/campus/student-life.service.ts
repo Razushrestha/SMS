@@ -1,7 +1,8 @@
-import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import {
   academicSections,
   behaviourIncidents,
+  behaviourSettings,
   classes,
   dormitories,
   dormitoryRooms,
@@ -22,8 +23,10 @@ import {
   subjectCatalog,
   type Database,
 } from "@nepatronix/db";
-import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
+import { linkedStudentIds } from "../auth/children";
+import type { AuthUser } from "../auth/current-user.decorator";
 import { DB } from "../db/db.module";
 
 function required(value: unknown, label: string) {
@@ -33,6 +36,16 @@ function required(value: unknown, label: string) {
 
 function optional(value: unknown) {
   return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
+function requiredPoints(value: unknown) {
+  const n = typeof value === "number" ? value : Number(String(value ?? "").trim());
+  if (!Number.isInteger(n) || n < 0 || n > 999) throw new BadRequestException("Point is required");
+  return n;
+}
+
+function asBool(value: unknown) {
+  return value === true || value === "true" || value === 1 || value === "1";
 }
 
 function unique(error: unknown) {
@@ -256,20 +269,56 @@ export class StudentLifeService {
     return { ok: true };
   }
 
+  async getBehaviourSettings(tenantId: string) {
+    const defaults = { tenantId, studentComment: true, parentComment: true, studentView: true, parentView: true };
+    const [row] = await this.db.select().from(behaviourSettings).where(eq(behaviourSettings.tenantId, tenantId)).limit(1);
+    if (row) return row;
+    try {
+      const [created] = await this.db.insert(behaviourSettings).values(defaults).returning();
+      if (created) return created;
+    } catch {
+      const [again] = await this.db.select().from(behaviourSettings).where(eq(behaviourSettings.tenantId, tenantId)).limit(1);
+      if (again) return again;
+    }
+    return defaults;
+  }
+
+  async saveBehaviourSettings(user: AuthUser, body: Record<string, unknown>) {
+    if (user.role === "student" || user.role === "parent") throw new ForbiddenException("Staff can change behaviour settings.");
+    const current = await this.getBehaviourSettings(user.tenantId);
+    const next = {
+      studentComment: "studentComment" in body ? asBool(body.studentComment) : current.studentComment,
+      parentComment: "parentComment" in body ? asBool(body.parentComment) : current.parentComment,
+      studentView: "studentView" in body ? asBool(body.studentView) : current.studentView,
+      parentView: "parentView" in body ? asBool(body.parentView) : current.parentView,
+      updatedAt: new Date(),
+    };
+    await this.db.update(behaviourSettings).set(next).where(eq(behaviourSettings.tenantId, user.tenantId));
+    return this.getBehaviourSettings(user.tenantId);
+  }
+
   listIncidents(tenantId: string) {
     return this.db.select().from(behaviourIncidents).where(eq(behaviourIncidents.tenantId, tenantId)).orderBy(behaviourIncidents.name);
   }
 
   async saveIncident(tenantId: string, body: Record<string, unknown>, id?: string) {
-    const name = required(body.name, "Name");
+    const name = required(body.name ?? body.title, "Title");
+    const points = requiredPoints(body.points ?? body.point);
+    const negative = asBool(body.negative);
     const description = optional(body.description);
     try {
       if (id) {
         await this.requireIncident(tenantId, id);
-        await this.db.update(behaviourIncidents).set({ name, description }).where(and(eq(behaviourIncidents.id, id), eq(behaviourIncidents.tenantId, tenantId)));
+        await this.db
+          .update(behaviourIncidents)
+          .set({ name, points, negative, description })
+          .where(and(eq(behaviourIncidents.id, id), eq(behaviourIncidents.tenantId, tenantId)));
         return (await this.listIncidents(tenantId)).find((row) => row.id === id);
       }
-      const [row] = await this.db.insert(behaviourIncidents).values({ tenantId, name, description }).returning({ id: behaviourIncidents.id });
+      const [row] = await this.db
+        .insert(behaviourIncidents)
+        .values({ tenantId, name, points, negative, description })
+        .returning({ id: behaviourIncidents.id });
       return (await this.listIncidents(tenantId)).find((item) => item.id === row.id);
     } catch (error) {
       if (unique(error)) throw new ConflictException("That incident already exists.");
@@ -283,12 +332,22 @@ export class StudentLifeService {
     return { ok: true };
   }
 
-  async listAssignedIncidents(tenantId: string) {
-    return this.db
+  async listAssignedIncidents(user: AuthUser) {
+    const settings = await this.getBehaviourSettings(user.tenantId);
+    if (user.role === "student" && !settings.studentView) return [];
+    if (user.role === "parent" && !settings.parentView) return [];
+    const linked = user.role === "student" || user.role === "parent" ? await linkedStudentIds(this.db, user) : null;
+    if (linked && linked.size === 0) return [];
+    const scope = [eq(studentIncidents.tenantId, user.tenantId)];
+    if (linked) scope.push(inArray(studentIncidents.studentId, [...linked]));
+    const rows = await this.db
       .select({
         id: studentIncidents.id,
         incidentId: studentIncidents.incidentId,
         incidentName: behaviourIncidents.name,
+        incidentPoints: behaviourIncidents.points,
+        incidentNegative: behaviourIncidents.negative,
+        incidentDescription: behaviourIncidents.description,
         studentId: studentIncidents.studentId,
         studentName: students.name,
         classId: studentIncidents.classId,
@@ -296,6 +355,8 @@ export class StudentLifeService {
         sectionId: studentIncidents.sectionId,
         sectionName: academicSections.name,
         note: studentIncidents.note,
+        studentComment: studentIncidents.studentComment,
+        parentComment: studentIncidents.parentComment,
         assignedOn: studentIncidents.assignedOn,
       })
       .from(studentIncidents)
@@ -303,11 +364,14 @@ export class StudentLifeService {
       .innerJoin(students, eq(students.id, studentIncidents.studentId))
       .leftJoin(classes, eq(classes.id, studentIncidents.classId))
       .leftJoin(academicSections, eq(academicSections.id, studentIncidents.sectionId))
-      .where(eq(studentIncidents.tenantId, tenantId))
+      .where(and(...scope))
       .orderBy(desc(studentIncidents.assignedOn));
+    return rows;
   }
 
-  async assignIncident(tenantId: string, body: Record<string, unknown>) {
+  async assignIncident(user: AuthUser, body: Record<string, unknown>) {
+    if (user.role === "student" || user.role === "parent") throw new ForbiddenException("Staff can assign incidents.");
+    const tenantId = user.tenantId;
     const incidentId = required(body.incidentId, "Incident");
     const studentId = required(body.studentId, "Student");
     await this.requireIncident(tenantId, incidentId);
@@ -326,11 +390,47 @@ export class StudentLifeService {
       note: optional(body.note),
       assignedOn: dateKey(body.assignedOn ?? new Date().toISOString().slice(0, 10), "Date"),
     });
-    return this.listAssignedIncidents(tenantId);
+    return this.listAssignedIncidents(user);
   }
 
-  async deleteAssignedIncident(tenantId: string, id: string) {
-    await this.db.delete(studentIncidents).where(and(eq(studentIncidents.id, id), eq(studentIncidents.tenantId, tenantId)));
+  async saveAssignmentComment(user: AuthUser, id: string, body: Record<string, unknown>) {
+    const [row] = await this.db
+      .select({ id: studentIncidents.id, studentId: studentIncidents.studentId })
+      .from(studentIncidents)
+      .where(and(eq(studentIncidents.id, id), eq(studentIncidents.tenantId, user.tenantId)))
+      .limit(1);
+    if (!row) throw new NotFoundException("Incident assignment not found.");
+    const settings = await this.getBehaviourSettings(user.tenantId);
+    if (user.role === "student" || user.role === "parent") {
+      const linked = await linkedStudentIds(this.db, user);
+      if (!linked.has(row.studentId)) throw new ForbiddenException("That incident is not available.");
+    }
+    const patch: { studentComment?: string | null; parentComment?: string | null } = {};
+    if (user.role === "student") {
+      if (!settings.studentComment) throw new ForbiddenException("Student comments are disabled.");
+      patch.studentComment = optional(body.studentComment ?? body.comment);
+    } else if (user.role === "parent") {
+      if (!settings.parentComment) throw new ForbiddenException("Parent comments are disabled.");
+      patch.parentComment = optional(body.parentComment ?? body.comment);
+    } else {
+      if ("studentComment" in body) patch.studentComment = optional(body.studentComment);
+      if ("parentComment" in body) patch.parentComment = optional(body.parentComment);
+      if ("note" in body) {
+        await this.db
+          .update(studentIncidents)
+          .set({ note: optional(body.note), ...patch })
+          .where(and(eq(studentIncidents.id, id), eq(studentIncidents.tenantId, user.tenantId)));
+        return this.listAssignedIncidents(user);
+      }
+    }
+    if (!Object.keys(patch).length) throw new BadRequestException("Comment is required.");
+    await this.db.update(studentIncidents).set(patch).where(and(eq(studentIncidents.id, id), eq(studentIncidents.tenantId, user.tenantId)));
+    return this.listAssignedIncidents(user);
+  }
+
+  async deleteAssignedIncident(user: AuthUser, id: string) {
+    if (user.role === "student" || user.role === "parent") throw new ForbiddenException("Staff can remove assigned incidents.");
+    await this.db.delete(studentIncidents).where(and(eq(studentIncidents.id, id), eq(studentIncidents.tenantId, user.tenantId)));
     return { ok: true };
   }
 

@@ -2559,11 +2559,24 @@ export const behaviourIncidents = pgTable(
       .notNull()
       .references(() => tenants.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
+    points: integer("points").notNull().default(0),
+    negative: boolean("negative").notNull().default(false),
     description: text("description"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [uniqueIndex("behaviour_incident_name").on(table.tenantId, table.name)],
 );
+
+export const behaviourSettings = pgTable("behaviour_settings", {
+  tenantId: uuid("tenant_id")
+    .primaryKey()
+    .references(() => tenants.id, { onDelete: "cascade" }),
+  studentComment: boolean("student_comment").notNull().default(true),
+  parentComment: boolean("parent_comment").notNull().default(true),
+  studentView: boolean("student_view").notNull().default(true),
+  parentView: boolean("parent_view").notNull().default(true),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
 
 export const studentIncidents = pgTable("student_incidents", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -2579,6 +2592,8 @@ export const studentIncidents = pgTable("student_incidents", {
   classId: uuid("class_id").references(() => classes.id, { onDelete: "set null" }),
   sectionId: uuid("section_id").references(() => academicSections.id, { onDelete: "set null" }),
   note: text("note"),
+  studentComment: text("student_comment"),
+  parentComment: text("parent_comment"),
   assignedOn: date("assigned_on").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });

@@ -51,8 +51,8 @@ export const menusByRole: Record<string, string[]> = {
   accountant: ["/admin", "/admin/assistant", "/admin/students", "/admin/families", "/admin/accounts", "/admin/fees", "/admin/salary", "/admin/sms", "/admin/reports", "/admin/audit", "/admin/settings/account"],
   store_manager: ["/admin", "/admin/assistant", "/admin/students", "/admin/store", "/admin/settings/account"],
   employee: ["/admin", "/admin/assistant", "/admin/attendance", "/admin/messages", "/admin/gps/drive", "/admin/settings/account"],
-  student: ["/admin", "/admin/students/letter", "/admin/fees/slips", "/admin/fees/portal", "/admin/timetable", "/admin/report-cards", "/admin/tests", "/admin/exams", "/admin/homework", "/admin/store", "/admin/messages", "/admin/live", "/admin/settings/account"],
-  parent: ["/admin", "/admin/attendance", "/admin/fees/slips", "/admin/fees/portal", "/admin/timetable", "/admin/report-cards", "/admin/tests", "/admin/exams", "/admin/homework", "/admin/messages", "/admin/gps", "/admin/settings/account"],
+  student: ["/admin", "/admin/students/letter", "/admin/fees/slips", "/admin/fees/portal", "/admin/timetable", "/admin/report-cards", "/admin/tests", "/admin/exams", "/admin/homework", "/admin/behaviour/my", "/admin/store", "/admin/messages", "/admin/live", "/admin/settings/account"],
+  parent: ["/admin", "/admin/attendance", "/admin/fees/slips", "/admin/fees/portal", "/admin/timetable", "/admin/report-cards", "/admin/tests", "/admin/exams", "/admin/homework", "/admin/behaviour/my", "/admin/messages", "/admin/gps", "/admin/settings/account"],
 };
 
 export function canOpen(role: string, path: string) {
@@ -129,6 +129,15 @@ export function canCall(role: string, method: string, path: string) {
   if (clean === "/dashboard") return true;
   if (clean === "/gps/locations") return role === "admin";
   if (clean === "/students/me" || clean === "/students/children") return role === "student" || role === "parent";
+  if (clean === "/behaviour/settings" && method === "GET") {
+    return canOpen(role, "/admin/behaviour") || canOpen(role, "/admin/behaviour/my");
+  }
+  if (clean === "/behaviour/assignments" && method === "GET") {
+    return canOpen(role, "/admin/behaviour") || canOpen(role, "/admin/behaviour/my");
+  }
+  if (method === "PATCH" && /^\/behaviour\/assignments\/[^/]+$/.test(clean)) {
+    return canOpen(role, "/admin/behaviour") || canOpen(role, "/admin/behaviour/my");
+  }
   if (clean === "/attendance/own") return role === "student" || role === "parent";
   if ((role === "student" || role === "parent") && (clean === "/attendance" || clean.startsWith("/attendance/"))) return false;
   if ((role === "student" || role === "parent") && method === "GET" && (clean === "/students" || clean === "/students/lookup" || clean === "/students/basic" || clean === "/students/meta" || clean === "/families" || clean === "/employees")) {

@@ -24,8 +24,8 @@ export const menusByRole: Record<string, string[]> = {
   accountant: ["/admin", "/admin/assistant", "/admin/students", "/admin/families", "/admin/accounts", "/admin/fees", "/admin/salary", "/admin/sms", "/admin/reports", "/admin/audit", "/admin/settings/account"],
   store_manager: ["/admin", "/admin/assistant", "/admin/students", "/admin/store", "/admin/settings/account"],
   employee: ["/admin", "/admin/assistant", "/admin/attendance", "/admin/messages", "/admin/gps/drive", "/admin/settings/account"],
-  student: ["/admin", "/admin/students/letter", "/admin/fees/slips", "/admin/fees/portal", "/admin/timetable", "/admin/report-cards", "/admin/tests", "/admin/exams", "/admin/homework", "/admin/store", "/admin/messages", "/admin/live", "/admin/settings/account"],
-  parent: ["/admin", "/admin/attendance", "/admin/fees/slips", "/admin/fees/portal", "/admin/timetable", "/admin/report-cards", "/admin/tests", "/admin/exams", "/admin/homework", "/admin/messages", "/admin/gps", "/admin/settings/account"],
+  student: ["/admin", "/admin/students/letter", "/admin/fees/slips", "/admin/fees/portal", "/admin/timetable", "/admin/report-cards", "/admin/tests", "/admin/exams", "/admin/homework", "/admin/behaviour/my", "/admin/store", "/admin/messages", "/admin/live", "/admin/settings/account"],
+  parent: ["/admin", "/admin/attendance", "/admin/fees/slips", "/admin/fees/portal", "/admin/timetable", "/admin/report-cards", "/admin/tests", "/admin/exams", "/admin/homework", "/admin/behaviour/my", "/admin/messages", "/admin/gps", "/admin/settings/account"],
 };
 
 export function roleLabel(role: string) {

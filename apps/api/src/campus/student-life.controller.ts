@@ -103,6 +103,16 @@ export class StudentLifeController {
     return this.life.deleteSmsTime(user.tenantId, id);
   }
 
+  @Get("behaviour/settings")
+  behaviourSettings(@CurrentUser() user: AuthUser) {
+    return this.life.getBehaviourSettings(user.tenantId);
+  }
+
+  @Patch("behaviour/settings")
+  saveBehaviourSettings(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.life.saveBehaviourSettings(user, body);
+  }
+
   @Get("behaviour/incidents")
   incidents(@CurrentUser() user: AuthUser) {
     return this.life.listIncidents(user.tenantId);
@@ -125,17 +135,22 @@ export class StudentLifeController {
 
   @Get("behaviour/assignments")
   assigned(@CurrentUser() user: AuthUser) {
-    return this.life.listAssignedIncidents(user.tenantId);
+    return this.life.listAssignedIncidents(user);
   }
 
   @Post("behaviour/assignments")
   assign(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
-    return this.life.assignIncident(user.tenantId, body);
+    return this.life.assignIncident(user, body);
+  }
+
+  @Patch("behaviour/assignments/:id")
+  commentAssigned(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: Record<string, unknown>) {
+    return this.life.saveAssignmentComment(user, id, body);
   }
 
   @Delete("behaviour/assignments/:id")
   deleteAssigned(@CurrentUser() user: AuthUser, @Param("id") id: string) {
-    return this.life.deleteAssignedIncident(user.tenantId, id);
+    return this.life.deleteAssignedIncident(user, id);
   }
 
   @Get("library/categories")
