@@ -199,7 +199,7 @@ export default function HomeworkPage() {
     const encoded = await encodeHomeworkFile(selected);
     if ("error" in encoded) {
       setFile(null);
-      setError(encoded.error);
+      setError(encoded.error ?? "Could not encode the file.");
       return;
     }
     setFile(encoded);
