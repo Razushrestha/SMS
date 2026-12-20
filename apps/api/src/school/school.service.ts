@@ -26,6 +26,8 @@ import {
   idCardPrints,
   idCardSettings,
   institutes,
+  libraryBookCategories,
+  libraryBooks,
   smsAccounts,
   smsMessages,
   smsOptOuts,
@@ -961,13 +963,37 @@ export class SchoolService {
     return code;
   }
 
+  private async librarySubjectCategory(tenantId: string, value: unknown) {
+    const id = optional(value);
+    if (!id) return null;
+    const [row] = await this.db
+      .select({ id: libraryBookCategories.id })
+      .from(libraryBookCategories)
+      .where(and(eq(libraryBookCategories.id, id), eq(libraryBookCategories.tenantId, tenantId)))
+      .limit(1);
+    if (!row) throw new BadRequestException("That book category was not found.");
+    return row.id;
+  }
+
   listSubjectCatalog(tenantId: string, optional?: string) {
     const filters = [eq(subjectCatalog.tenantId, tenantId)];
     if (optional === "1" || optional === "true") filters.push(eq(subjectCatalog.optional, true));
     if (optional === "0" || optional === "false") filters.push(eq(subjectCatalog.optional, false));
     return this.db
-      .select()
+      .select({
+        id: subjectCatalog.id,
+        tenantId: subjectCatalog.tenantId,
+        name: subjectCatalog.name,
+        kind: subjectCatalog.kind,
+        code: subjectCatalog.code,
+        optional: subjectCatalog.optional,
+        libraryCategoryId: subjectCatalog.libraryCategoryId,
+        categoryName: libraryBookCategories.name,
+        createdAt: subjectCatalog.createdAt,
+        updatedAt: subjectCatalog.updatedAt,
+      })
       .from(subjectCatalog)
+      .leftJoin(libraryBookCategories, eq(libraryBookCategories.id, subjectCatalog.libraryCategoryId))
       .where(and(...filters))
       .orderBy(asc(subjectCatalog.name));
   }
@@ -978,6 +1004,7 @@ export class SchoolService {
 
   async addCatalogSubject(tenantId: string, body: Record<string, unknown>) {
     try {
+      const libraryCategoryId = await this.librarySubjectCategory(tenantId, body.libraryCategoryId ?? body.categoryId);
       const [row] = await this.db
         .insert(subjectCatalog)
         .values({
@@ -986,6 +1013,7 @@ export class SchoolService {
           kind: this.subjectKind(body.kind),
           code: this.subjectCode(body.code),
           optional: this.catalogOptional(body.optional),
+          libraryCategoryId,
         })
         .returning();
       return row;
@@ -1009,6 +1037,10 @@ export class SchoolService {
           kind: this.subjectKind(body.kind),
           code: this.subjectCode(body.code),
           optional: this.catalogOptional(body.optional),
+          libraryCategoryId: await this.librarySubjectCategory(
+            tenantId,
+            body.libraryCategoryId ?? body.categoryId ?? current.libraryCategoryId,
+          ),
           updatedAt: new Date(),
         })
         .where(and(eq(subjectCatalog.id, id), eq(subjectCatalog.tenantId, tenantId)))
@@ -1026,6 +1058,12 @@ export class SchoolService {
   }
 
   async deleteCatalogSubject(tenantId: string, id: string) {
+    const [used] = await this.db
+      .select({ id: libraryBooks.id })
+      .from(libraryBooks)
+      .where(and(eq(libraryBooks.tenantId, tenantId), eq(libraryBooks.subjectId, id)))
+      .limit(1);
+    if (used) throw new BadRequestException("Remove this subject from library books before deleting it.");
     const result = await this.db
       .delete(subjectCatalog)
       .where(and(eq(subjectCatalog.id, id), eq(subjectCatalog.tenantId, tenantId)))

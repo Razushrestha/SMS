@@ -9,7 +9,7 @@ import { today } from "@/lib/dates";
 import { usePortalStudent } from "@/lib/portal-student";
 
 type Stop = { id: string; name: string; latitude: number; longitude: number; radiusMetres: number; students: number };
-type RouteRow = { id: string; name: string; vehicleId: string; driver: string; stops: Stop[] };
+type RouteRow = { id: string; name: string; fare?: string; vehicleId: string | null; driver: string; stops: Stop[] };
 type Vehicle = {
   id: string;
   name: string;

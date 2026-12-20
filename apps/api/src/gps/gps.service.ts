@@ -21,9 +21,6 @@ import { linkedStudentIds } from "../auth/children";
 import { DB } from "../db/db.module";
 import { AuditService, type Actor } from "../audit/audit.service";
 import { JOB_QUEUE, JobQueue } from "../jobs/job-queue";
-import { PlanService } from "../plan/plan.service";
-
-const types = ["bus", "van", "other"] as const;
 
 function required(value: unknown, label: string) {
   if (typeof value !== "string" || value.trim().length === 0) throw new BadRequestException(`${label} is required`);
@@ -77,7 +74,6 @@ export class GpsService {
     @Inject(DB) private readonly db: Database,
     @Inject(JOB_QUEUE) private readonly jobs: JobQueue,
     private readonly audit: AuditService,
-    private readonly plan: PlanService,
   ) {}
 
   async exportHistory(tenantId: string, actor: Actor) {
@@ -173,6 +169,7 @@ export class GpsService {
       routes: routeRows.map((route) => ({
         id: route.id,
         name: route.name,
+        fare: route.fare,
         vehicleId: route.vehicleId,
         driver: route.driverId ? names.get(route.driverId) ?? "" : "",
         stops: stops
@@ -196,46 +193,6 @@ export class GpsService {
       })),
       alerts: alerts.map((alert) => ({ id: alert.id, kind: alert.kind, message: alert.message })),
     };
-  }
-
-  async addVehicle(tenantId: string, body: Record<string, unknown>) {
-    const type = required(body.type, "Type");
-    if (!types.includes(type as (typeof types)[number])) throw new BadRequestException("Choose a vehicle type");
-    await this.plan.assertVehicle(tenantId);
-    const capacity = numberValue(body.capacity, "Capacity");
-    if (capacity < 1) throw new BadRequestException("Capacity must be at least 1");
-    const driverId = typeof body.driverId === "string" && body.driverId ? body.driverId : null;
-    if (driverId) await this.requireDriver(tenantId, driverId);
-    try {
-      const [row] = await this.db
-        .insert(vehicles)
-        .values({
-          tenantId,
-          name: required(body.name, "Name"),
-          plate: required(body.plate, "Plate"),
-          type: type as (typeof types)[number],
-          capacity,
-          trackerId: typeof body.trackerId === "string" && body.trackerId.trim() ? body.trackerId.trim() : null,
-          driverId,
-        })
-        .returning({ id: vehicles.id });
-      return row;
-    } catch (error) {
-      if (this.unique(error)) throw new ConflictException("This plate or tracker is already used.");
-      throw error;
-    }
-  }
-
-  async addRoute(tenantId: string, body: Record<string, unknown>) {
-    const vehicleId = required(body.vehicleId, "Vehicle");
-    await this.requireVehicle(tenantId, vehicleId);
-    const driverId = typeof body.driverId === "string" && body.driverId ? body.driverId : null;
-    if (driverId) await this.requireDriver(tenantId, driverId);
-    const [row] = await this.db
-      .insert(routes)
-      .values({ tenantId, name: required(body.name, "Name"), vehicleId, driverId })
-      .returning({ id: routes.id });
-    return row;
   }
 
   async addStop(tenantId: string, body: Record<string, unknown>) {
@@ -312,6 +269,7 @@ export class GpsService {
     const routeId = required(body.routeId, "Route");
     const [route] = await this.db.select().from(routes).where(and(eq(routes.id, routeId), eq(routes.tenantId, tenantId))).limit(1);
     if (!route) throw new NotFoundException("Route not found");
+    if (!route.vehicleId) throw new BadRequestException("Assign a vehicle to this route first.");
     const [row] = await this.db
       .insert(trips)
       .values({
@@ -382,6 +340,17 @@ export class GpsService {
     if (!assignment) return { name: student.name, assigned: false };
     const [stop] = await this.db.select().from(routeStops).where(eq(routeStops.id, assignment.stopId)).limit(1);
     const [route] = await this.db.select().from(routes).where(eq(routes.id, assignment.routeId)).limit(1);
+    if (!route?.vehicleId) {
+      return {
+        name: student.name,
+        assigned: true,
+        stop: stop ? { name: stop.name, latitude: stop.latitude, longitude: stop.longitude } : null,
+        vehicle: null,
+        trip: "not running",
+        last: null,
+        etaMinutes: null,
+      };
+    }
     const [vehicle] = await this.db.select().from(vehicles).where(eq(vehicles.id, route.vehicleId)).limit(1);
     const [trip] = await this.db
       .select()
@@ -676,16 +645,6 @@ export class GpsService {
     if (row) return row;
     const [created] = await this.db.insert(gpsSettings).values({ tenantId }).returning();
     return created;
-  }
-
-  private async requireVehicle(tenantId: string, id: string) {
-    const [row] = await this.db.select({ id: vehicles.id }).from(vehicles).where(and(eq(vehicles.id, id), eq(vehicles.tenantId, tenantId))).limit(1);
-    if (!row) throw new NotFoundException("Vehicle not found");
-  }
-
-  private async requireDriver(tenantId: string, id: string) {
-    const [row] = await this.db.select({ id: employees.id }).from(employees).where(and(eq(employees.id, id), eq(employees.tenantId, tenantId))).limit(1);
-    if (!row) throw new NotFoundException("Driver not found");
   }
 
   private async requireTrip(tenantId: string, id: string) {

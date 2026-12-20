@@ -30,8 +30,9 @@ export class LearningController {
     @Query("classId") classId?: string,
     @Query("teacherId") teacherId?: string,
     @Query("sectionId") sectionId?: string,
+    @Query("subjectId") subjectId?: string,
   ) {
-    return this.learning.listHomework(user.tenantId, date, classId, teacherId, sectionId);
+    return this.learning.listHomework(user, date, classId, teacherId, sectionId, subjectId);
   }
 
   @Post("homework")
@@ -41,7 +42,12 @@ export class LearningController {
 
   @Get("homework/:id/file")
   homeworkFile(@CurrentUser() user: AuthUser, @Param("id") id: string) {
-    return this.learning.homeworkFile(user.tenantId, id);
+    return this.learning.homeworkFile(user, id);
+  }
+
+  @Patch("homework/:id/evaluate")
+  evaluateHomework(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: Record<string, unknown>) {
+    return this.learning.evaluateHomework(user, id, body);
   }
 
   @Patch("homework/:id")

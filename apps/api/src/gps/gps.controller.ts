@@ -4,11 +4,15 @@ import { AuthGuard } from "../auth/auth.guard";
 import { CurrentUser, type AuthUser } from "../auth/current-user.decorator";
 import { assertRateLimit, clientIp } from "../common/rate-limit";
 import { GpsService } from "./gps.service";
+import { TransportService } from "./transport.service";
 
 @Controller("gps")
 @UseGuards(AuthGuard)
 export class GpsController {
-  constructor(private readonly gps: GpsService) {}
+  constructor(
+    private readonly gps: GpsService,
+    private readonly transport: TransportService,
+  ) {}
 
   @Get("export")
   exportHistory(@CurrentUser() user: AuthUser) {
@@ -32,22 +36,22 @@ export class GpsController {
 
   @Post("vehicles")
   addVehicle(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
-    return this.gps.addVehicle(user.tenantId, body);
+    return this.transport.saveVehicle(user.tenantId, body);
   }
 
   @Post("routes")
   addRoute(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
-    return this.gps.addRoute(user.tenantId, body);
-  }
-
-  @Post("stops")
-  addStop(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
-    return this.gps.addStop(user.tenantId, body);
+    return this.transport.saveRoute(user.tenantId, body);
   }
 
   @Patch("routes/:id/stops")
   reorderStops(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: Record<string, unknown>) {
     return this.gps.reorderStops(user.tenantId, id, body);
+  }
+
+  @Post("stops")
+  addStop(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.gps.addStop(user.tenantId, body);
   }
 
   @Patch("stops/:id")

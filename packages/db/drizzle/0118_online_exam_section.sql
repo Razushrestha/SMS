@@ -1,0 +1,14 @@
+ALTER TABLE "online_exams" DROP COLUMN IF EXISTS "group_id";
+UPDATE "online_exams" SET "instruction" = '' WHERE "instruction" IS NULL;
+ALTER TABLE "online_exams" ALTER COLUMN "instruction" SET DEFAULT '';
+ALTER TABLE "online_exams" ALTER COLUMN "instruction" SET NOT NULL;
+DELETE FROM "online_exams" WHERE "class_id" IS NULL OR "section_id" IS NULL OR "subject_id" IS NULL OR "exam_date" IS NULL OR "end_date" IS NULL OR "start_time" IS NULL OR "end_time" IS NULL;
+ALTER TABLE "online_exams" ALTER COLUMN "class_id" SET NOT NULL;
+ALTER TABLE "online_exams" ALTER COLUMN "section_id" SET NOT NULL;
+ALTER TABLE "online_exams" ALTER COLUMN "subject_id" SET NOT NULL;
+ALTER TABLE "online_exams" ALTER COLUMN "exam_date" SET NOT NULL;
+ALTER TABLE "online_exams" ALTER COLUMN "end_date" SET NOT NULL;
+ALTER TABLE "online_exams" ALTER COLUMN "start_time" SET NOT NULL;
+ALTER TABLE "online_exams" ALTER COLUMN "end_time" SET NOT NULL;
+ALTER TABLE "online_exams" DROP CONSTRAINT IF EXISTS "online_exams_section_id_academic_sections_id_fk";
+ALTER TABLE "online_exams" ADD CONSTRAINT "online_exams_section_id_academic_sections_id_fk" FOREIGN KEY ("section_id") REFERENCES "public"."academic_sections"("id") ON DELETE restrict ON UPDATE no action;

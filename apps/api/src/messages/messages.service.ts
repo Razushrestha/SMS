@@ -368,16 +368,39 @@ export class MessagesService {
   async sendSms(tenantId: string, kind: "test" | "branded", body: Record<string, unknown>) {
     const phone = nepalMobileRequired(body.phone);
     const text = required(body.message, "Message");
-    const [opted] = await this.db.select({ id: smsOptOuts.id }).from(smsOptOuts).where(and(eq(smsOptOuts.tenantId, tenantId), eq(smsOptOuts.phone, phone))).limit(1);
-    if (opted) {
-      const [row] = await this.db.insert(smsMessages).values({ tenantId, phone, body: text, kind, status: "opted_out" }).returning();
-      return row;
+    const queued = await this.enqueueMany(tenantId, [{ phone, body: text }], kind);
+    const row = queued.rows[0];
+    return { phone: row.phone, body: row.body, kind, status: row.status, balance: queued.balance };
+  }
+
+  async enqueueMany(tenantId: string, jobs: Array<{ phone: string; body: string }>, kind: string) {
+    const unique = new Map<string, string>();
+    for (const job of jobs) {
+      if (!job.phone || !job.body.trim()) continue;
+      unique.set(job.phone, job.body.trim());
     }
+    if (!unique.size) throw new BadRequestException("No SMS numbers were found for the selected receiver.");
+    const opted = await this.db.select({ phone: smsOptOuts.phone }).from(smsOptOuts).where(eq(smsOptOuts.tenantId, tenantId));
+    const blocked = new Set(opted.map((row) => row.phone));
+    const chargeable = [...unique.keys()].filter((phone) => !blocked.has(phone));
     const account = await this.smsAccount(tenantId);
-    if (account.balance < 1) throw new BadRequestException("SMS balance is empty");
-    await this.db.update(smsAccounts).set({ balance: account.balance - 1 }).where(eq(smsAccounts.tenantId, tenantId));
-    const [row] = await this.db.insert(smsMessages).values({ tenantId, phone, body: text, kind, status: "not_sent" }).returning();
-    return { ...row, balance: account.balance - 1 };
+    if (chargeable.length && account.balance < chargeable.length) throw new BadRequestException("SMS balance is empty");
+    const rows: Array<{ phone: string; status: string; body: string }> = [];
+    for (const [phone, text] of unique) {
+      const status = blocked.has(phone) ? "opted_out" : "not_sent";
+      await this.db.insert(smsMessages).values({ tenantId, phone, body: text, kind, status });
+      rows.push({ phone, status, body: text });
+    }
+    if (chargeable.length) {
+      await this.db.update(smsAccounts).set({ balance: account.balance - chargeable.length }).where(eq(smsAccounts.tenantId, tenantId));
+    }
+    return {
+      sent: chargeable.length,
+      optedOut: rows.filter((row) => row.status === "opted_out").length,
+      total: unique.size,
+      balance: account.balance - chargeable.length,
+      rows,
+    };
   }
 
   private async smsAccount(tenantId: string) {

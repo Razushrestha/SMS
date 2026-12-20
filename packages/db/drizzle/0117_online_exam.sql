@@ -1,0 +1,13 @@
+ALTER TABLE "online_exams" ALTER COLUMN "group_id" DROP NOT NULL;
+ALTER TABLE "online_exams" ADD COLUMN IF NOT EXISTS "class_id" uuid;
+ALTER TABLE "online_exams" ADD COLUMN IF NOT EXISTS "section_id" uuid;
+ALTER TABLE "online_exams" ADD COLUMN IF NOT EXISTS "subject_id" uuid;
+ALTER TABLE "online_exams" ADD COLUMN IF NOT EXISTS "exam_date" date;
+ALTER TABLE "online_exams" ADD COLUMN IF NOT EXISTS "end_date" date;
+ALTER TABLE "online_exams" ADD COLUMN IF NOT EXISTS "start_time" text;
+ALTER TABLE "online_exams" ADD COLUMN IF NOT EXISTS "end_time" text;
+ALTER TABLE "online_exams" ADD COLUMN IF NOT EXISTS "minimum_percentage" numeric(5, 2) DEFAULT '0' NOT NULL;
+ALTER TABLE "online_exams" ADD COLUMN IF NOT EXISTS "auto_mark_register" boolean DEFAULT false NOT NULL;
+ALTER TABLE "online_exams" ADD CONSTRAINT "online_exams_class_id_classes_id_fk" FOREIGN KEY ("class_id") REFERENCES "public"."classes"("id") ON DELETE cascade ON UPDATE no action;
+ALTER TABLE "online_exams" ADD CONSTRAINT "online_exams_section_id_academic_sections_id_fk" FOREIGN KEY ("section_id") REFERENCES "public"."academic_sections"("id") ON DELETE set null ON UPDATE no action;
+ALTER TABLE "online_exams" ADD CONSTRAINT "online_exams_subject_id_subjects_id_fk" FOREIGN KEY ("subject_id") REFERENCES "public"."subjects"("id") ON DELETE cascade ON UPDATE no action;

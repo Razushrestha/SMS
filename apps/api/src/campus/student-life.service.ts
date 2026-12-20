@@ -4,14 +4,6 @@ import {
   behaviourIncidents,
   behaviourSettings,
   classes,
-  dormitories,
-  dormitoryRooms,
-  dormitoryTypes,
-  employees,
-  libraryBookCategories,
-  libraryBooks,
-  libraryIssues,
-  libraryMembers,
   studentCategories,
   studentExtraClasses,
   studentGroupMembers,
@@ -20,10 +12,9 @@ import {
   smsSendingTimes,
   studentInfoSettings,
   students,
-  subjectCatalog,
   type Database,
 } from "@nepatronix/db";
-import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { linkedStudentIds } from "../auth/children";
 import type { AuthUser } from "../auth/current-user.decorator";
@@ -49,7 +40,8 @@ function asBool(value: unknown) {
 }
 
 function unique(error: unknown) {
-  return typeof error === "object" && error !== null && "code" in error && (error as { code?: string }).code === "23505";
+  const code = (error as { code?: string; cause?: { code?: string } }).code ?? (error as { cause?: { code?: string } }).cause?.code;
+  return code === "23505";
 }
 
 function dateKey(value: unknown, label: string) {
@@ -431,252 +423,6 @@ export class StudentLifeService {
   async deleteAssignedIncident(user: AuthUser, id: string) {
     if (user.role === "student" || user.role === "parent") throw new ForbiddenException("Staff can remove assigned incidents.");
     await this.db.delete(studentIncidents).where(and(eq(studentIncidents.id, id), eq(studentIncidents.tenantId, user.tenantId)));
-    return { ok: true };
-  }
-
-  listBookCategories(tenantId: string) {
-    return this.db.select().from(libraryBookCategories).where(eq(libraryBookCategories.tenantId, tenantId)).orderBy(libraryBookCategories.name);
-  }
-
-  async saveBookCategory(tenantId: string, body: Record<string, unknown>, id?: string) {
-    const name = required(body.name, "Name");
-    try {
-      if (id) {
-        await this.db.update(libraryBookCategories).set({ name }).where(and(eq(libraryBookCategories.id, id), eq(libraryBookCategories.tenantId, tenantId)));
-        return (await this.listBookCategories(tenantId)).find((row) => row.id === id);
-      }
-      const [row] = await this.db.insert(libraryBookCategories).values({ tenantId, name }).returning({ id: libraryBookCategories.id });
-      return (await this.listBookCategories(tenantId)).find((item) => item.id === row.id);
-    } catch (error) {
-      if (unique(error)) throw new ConflictException("That category already exists.");
-      throw error;
-    }
-  }
-
-  async deleteBookCategory(tenantId: string, id: string) {
-    await this.db.delete(libraryBookCategories).where(and(eq(libraryBookCategories.id, id), eq(libraryBookCategories.tenantId, tenantId)));
-    return { ok: true };
-  }
-
-  async listBooks(tenantId: string) {
-    return this.db
-      .select({
-        id: libraryBooks.id,
-        title: libraryBooks.title,
-        author: libraryBooks.author,
-        copies: libraryBooks.copies,
-        categoryId: libraryBooks.categoryId,
-        categoryName: libraryBookCategories.name,
-        subjectId: libraryBooks.subjectId,
-        subjectName: subjectCatalog.name,
-      })
-      .from(libraryBooks)
-      .leftJoin(libraryBookCategories, eq(libraryBookCategories.id, libraryBooks.categoryId))
-      .leftJoin(subjectCatalog, eq(subjectCatalog.id, libraryBooks.subjectId))
-      .where(eq(libraryBooks.tenantId, tenantId))
-      .orderBy(libraryBooks.title);
-  }
-
-  async saveBook(tenantId: string, body: Record<string, unknown>, id?: string) {
-    const title = required(body.title, "Title");
-    const copies = Math.max(1, Math.round(Number(body.copies ?? 1)));
-    const values = {
-      title,
-      author: optional(body.author),
-      copies,
-      categoryId: optional(body.categoryId),
-      subjectId: optional(body.subjectId),
-    };
-    if (id) {
-      await this.db.update(libraryBooks).set(values).where(and(eq(libraryBooks.id, id), eq(libraryBooks.tenantId, tenantId)));
-      return (await this.listBooks(tenantId)).find((row) => row.id === id);
-    }
-    const [row] = await this.db.insert(libraryBooks).values({ tenantId, ...values }).returning({ id: libraryBooks.id });
-    return (await this.listBooks(tenantId)).find((item) => item.id === row.id);
-  }
-
-  async deleteBook(tenantId: string, id: string) {
-    await this.db.delete(libraryBooks).where(and(eq(libraryBooks.id, id), eq(libraryBooks.tenantId, tenantId)));
-    return { ok: true };
-  }
-
-  async listMembers(tenantId: string) {
-    return this.db
-      .select({
-        id: libraryMembers.id,
-        studentId: libraryMembers.studentId,
-        employeeId: libraryMembers.employeeId,
-        name: sql<string>`coalesce(${students.name}, ${employees.name})`,
-        kind: sql<string>`case when ${libraryMembers.studentId} is null then 'staff' else 'student' end`,
-      })
-      .from(libraryMembers)
-      .leftJoin(students, eq(students.id, libraryMembers.studentId))
-      .leftJoin(employees, eq(employees.id, libraryMembers.employeeId))
-      .where(eq(libraryMembers.tenantId, tenantId))
-      .orderBy(sql`coalesce(${students.name}, ${employees.name})`);
-  }
-
-  async addMember(tenantId: string, body: Record<string, unknown>) {
-    const studentId = optional(body.studentId);
-    const employeeId = optional(body.employeeId);
-    if (!studentId && !employeeId) throw new BadRequestException("Pick a student or staff member.");
-    if (studentId && employeeId) throw new BadRequestException("Pick either a student or staff member.");
-    try {
-      await this.db.insert(libraryMembers).values({ tenantId, studentId, employeeId });
-    } catch (error) {
-      if (unique(error)) throw new ConflictException("That member is already in the library.");
-      throw error;
-    }
-    return this.listMembers(tenantId);
-  }
-
-  async deleteMember(tenantId: string, id: string) {
-    await this.db.delete(libraryMembers).where(and(eq(libraryMembers.id, id), eq(libraryMembers.tenantId, tenantId)));
-    return { ok: true };
-  }
-
-  async listIssues(tenantId: string, openOnly = false) {
-    const rows = await this.db
-      .select({
-        id: libraryIssues.id,
-        bookId: libraryIssues.bookId,
-        bookTitle: libraryBooks.title,
-        memberId: libraryIssues.memberId,
-        memberName: sql<string>`coalesce(${students.name}, ${employees.name})`,
-        issuedOn: libraryIssues.issuedOn,
-        dueOn: libraryIssues.dueOn,
-        returnedOn: libraryIssues.returnedOn,
-      })
-      .from(libraryIssues)
-      .innerJoin(libraryBooks, eq(libraryBooks.id, libraryIssues.bookId))
-      .innerJoin(libraryMembers, eq(libraryMembers.id, libraryIssues.memberId))
-      .leftJoin(students, eq(students.id, libraryMembers.studentId))
-      .leftJoin(employees, eq(employees.id, libraryMembers.employeeId))
-      .where(eq(libraryIssues.tenantId, tenantId))
-      .orderBy(desc(libraryIssues.issuedOn));
-    return openOnly ? rows.filter((row) => !row.returnedOn) : rows;
-  }
-
-  async issueBook(tenantId: string, body: Record<string, unknown>) {
-    const bookId = required(body.bookId, "Book");
-    const memberId = required(body.memberId, "Member");
-    await this.db.insert(libraryIssues).values({
-      tenantId,
-      bookId,
-      memberId,
-      issuedOn: dateKey(body.issuedOn ?? new Date().toISOString().slice(0, 10), "Issue date"),
-      dueOn: optional(body.dueOn),
-    });
-    return this.listIssues(tenantId, true);
-  }
-
-  async returnBook(tenantId: string, id: string) {
-    await this.db
-      .update(libraryIssues)
-      .set({ returnedOn: new Date().toISOString().slice(0, 10) })
-      .where(and(eq(libraryIssues.id, id), eq(libraryIssues.tenantId, tenantId), isNull(libraryIssues.returnedOn)));
-    return { ok: true };
-  }
-
-  listDormitoryTypes(tenantId: string) {
-    return this.db.select().from(dormitoryTypes).where(eq(dormitoryTypes.tenantId, tenantId)).orderBy(dormitoryTypes.name);
-  }
-
-  async saveDormitoryType(tenantId: string, body: Record<string, unknown>, id?: string) {
-    const name = required(body.name, "Name");
-    try {
-      if (id) {
-        await this.db.update(dormitoryTypes).set({ name }).where(and(eq(dormitoryTypes.id, id), eq(dormitoryTypes.tenantId, tenantId)));
-        return (await this.listDormitoryTypes(tenantId)).find((row) => row.id === id);
-      }
-      const [row] = await this.db.insert(dormitoryTypes).values({ tenantId, name }).returning({ id: dormitoryTypes.id });
-      return (await this.listDormitoryTypes(tenantId)).find((item) => item.id === row.id);
-    } catch (error) {
-      if (unique(error)) throw new ConflictException("That room type already exists.");
-      throw error;
-    }
-  }
-
-  async deleteDormitoryType(tenantId: string, id: string) {
-    await this.db.delete(dormitoryTypes).where(and(eq(dormitoryTypes.id, id), eq(dormitoryTypes.tenantId, tenantId)));
-    return { ok: true };
-  }
-
-  async listDormitories(tenantId: string) {
-    return this.db
-      .select({
-        id: dormitories.id,
-        name: dormitories.name,
-        address: dormitories.address,
-        typeId: dormitories.typeId,
-        typeName: dormitoryTypes.name,
-      })
-      .from(dormitories)
-      .leftJoin(dormitoryTypes, eq(dormitoryTypes.id, dormitories.typeId))
-      .where(eq(dormitories.tenantId, tenantId))
-      .orderBy(dormitories.name);
-  }
-
-  async saveDormitory(tenantId: string, body: Record<string, unknown>, id?: string) {
-    const values = { name: required(body.name, "Name"), address: optional(body.address), typeId: optional(body.typeId) };
-    try {
-      if (id) {
-        await this.db.update(dormitories).set(values).where(and(eq(dormitories.id, id), eq(dormitories.tenantId, tenantId)));
-        return (await this.listDormitories(tenantId)).find((row) => row.id === id);
-      }
-      const [row] = await this.db.insert(dormitories).values({ tenantId, ...values }).returning({ id: dormitories.id });
-      return (await this.listDormitories(tenantId)).find((item) => item.id === row.id);
-    } catch (error) {
-      if (unique(error)) throw new ConflictException("That dormitory already exists.");
-      throw error;
-    }
-  }
-
-  async deleteDormitory(tenantId: string, id: string) {
-    await this.db.delete(dormitories).where(and(eq(dormitories.id, id), eq(dormitories.tenantId, tenantId)));
-    return { ok: true };
-  }
-
-  async listRooms(tenantId: string) {
-    return this.db
-      .select({
-        id: dormitoryRooms.id,
-        name: dormitoryRooms.name,
-        capacity: dormitoryRooms.capacity,
-        dormitoryId: dormitoryRooms.dormitoryId,
-        dormitoryName: dormitories.name,
-        typeId: dormitoryRooms.typeId,
-        typeName: dormitoryTypes.name,
-      })
-      .from(dormitoryRooms)
-      .innerJoin(dormitories, eq(dormitories.id, dormitoryRooms.dormitoryId))
-      .leftJoin(dormitoryTypes, eq(dormitoryTypes.id, dormitoryRooms.typeId))
-      .where(eq(dormitoryRooms.tenantId, tenantId))
-      .orderBy(dormitories.name, dormitoryRooms.name);
-  }
-
-  async saveRoom(tenantId: string, body: Record<string, unknown>, id?: string) {
-    const values = {
-      name: required(body.name, "Name"),
-      dormitoryId: required(body.dormitoryId, "Dormitory"),
-      typeId: optional(body.typeId),
-      capacity: Math.max(1, Math.round(Number(body.capacity ?? 1))),
-    };
-    try {
-      if (id) {
-        await this.db.update(dormitoryRooms).set(values).where(and(eq(dormitoryRooms.id, id), eq(dormitoryRooms.tenantId, tenantId)));
-        return (await this.listRooms(tenantId)).find((row) => row.id === id);
-      }
-      const [row] = await this.db.insert(dormitoryRooms).values({ tenantId, ...values }).returning({ id: dormitoryRooms.id });
-      return (await this.listRooms(tenantId)).find((item) => item.id === row.id);
-    } catch (error) {
-      if (unique(error)) throw new ConflictException("That room already exists in the dormitory.");
-      throw error;
-    }
-  }
-
-  async deleteRoom(tenantId: string, id: string) {
-    await this.db.delete(dormitoryRooms).where(and(eq(dormitoryRooms.id, id), eq(dormitoryRooms.tenantId, tenantId)));
     return { ok: true };
   }
 

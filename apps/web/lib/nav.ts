@@ -314,9 +314,34 @@ export const nav: NavItem[] = [
     label: "Exams",
     icon: "fa-light fa-pen-to-square",
     children: [
+      { label: "Exam Type", href: "/admin/exams/types" },
+      { label: "Exam Setup", href: "/admin/exams/setup" },
+      { label: "Exam Schedule", href: "/admin/exams/schedule" },
+      { label: "Exam Attendance", href: "/admin/exams/attendance" },
+      { label: "Marks Register", href: "/admin/exams/marks" },
+      { label: "Marks Grade", href: "/admin/exams/grades" },
+      { label: "Send Marks By SMS", href: "/admin/exams/marks-sms" },
+      { label: "Marksheet Report", href: "/admin/exams/marksheet" },
       { label: "Create New Exam", href: "/admin/exams" },
       { label: "Result Card", href: "/admin/report-cards" },
       { label: "Student Progress Report", href: "/admin/report-cards/progress" },
+    ],
+  },
+  {
+    label: "Exam Plan",
+    icon: "fa-light fa-clipboard-list",
+    children: [
+      { label: "Admit Card", href: "/admin/exam-plan/admit-cards" },
+      { label: "Seat Plan", href: "/admin/exam-plan/seat-plan" },
+    ],
+  },
+  {
+    label: "Online Exam",
+    icon: "fa-light fa-file-lines",
+    children: [
+      { label: "Question Group", href: "/admin/online-exam/question-groups" },
+      { label: "Question Bank", href: "/admin/online-exam/question-bank" },
+      { label: "Online Exam", href: "/admin/online-exam" },
     ],
   },
   {

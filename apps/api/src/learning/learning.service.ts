@@ -117,6 +117,21 @@ function numberValue(value: unknown, label: string) {
   return number;
 }
 
+function homeworkMarks(value: unknown) {
+  if (value === "" || value === null || value === undefined) throw new BadRequestException("Marks are required");
+  const marks = Math.round(Number(value));
+  if (!Number.isFinite(marks) || marks < 0) throw new BadRequestException("Marks must be zero or more");
+  return marks;
+}
+
+function evaluationDateFrom(body: Record<string, unknown>, homeworkDate: string) {
+  if (body.evaluationDate === null || body.evaluationDate === "") return null;
+  if (body.evaluationDate === undefined) return undefined;
+  const evaluationDate = dateKey(body.evaluationDate, "Evaluation date");
+  if (evaluationDate < homeworkDate) throw new BadRequestException("Evaluation date cannot be before the homework date.");
+  return evaluationDate;
+}
+
 function attachmentFrom(body: Record<string, unknown>) {
   const name = optionalText(body.attachmentName);
   const data = optionalText(body.attachmentData);
@@ -126,7 +141,7 @@ function attachmentFrom(body: Record<string, unknown>) {
     throw new BadRequestException("Attachment must be a JPG, PNG, GIF, WEBP, or PDF");
   }
   const bytes = Math.floor((match[2].length * 3) / 4);
-  if (bytes > 100 * 1024) throw new BadRequestException("Attachment must be 100 KB or smaller");
+  if (bytes > 500 * 1024) throw new BadRequestException("Attachment must be 500 KB or smaller");
   return { attachmentName: name ?? "attachment", attachmentData: data };
 }
 
@@ -199,17 +214,35 @@ export class LearningService {
     return bands;
   }
 
-  async listHomework(tenantId: string, date?: string, classId?: string, teacherId?: string, sectionId?: string) {
+  async listHomework(
+    user: AuthUser,
+    date?: string,
+    classId?: string,
+    teacherId?: string,
+    sectionId?: string,
+    subjectId?: string,
+  ) {
+    const tenantId = user.tenantId;
     const filters = [eq(homework.tenantId, tenantId)];
+    const portal = await this.homeworkPortalScope(user, classId, sectionId);
+    if (portal) {
+      filters.push(eq(homework.classId, portal.classId));
+      if (portal.sectionId) filters.push(eq(homework.sectionId, portal.sectionId));
+    } else {
+      if (classId) filters.push(eq(homework.classId, classId));
+      if (sectionId) filters.push(eq(homework.sectionId, sectionId));
+    }
     if (date) filters.push(eq(homework.homeworkDate, dateKey(date)));
-    if (classId) filters.push(eq(homework.classId, classId));
-    if (sectionId) filters.push(eq(homework.sectionId, sectionId));
+    if (subjectId) filters.push(eq(homework.subjectId, subjectId));
     if (teacherId === "admin") filters.push(sql`${homework.setByEmployeeId} is null`);
     else if (teacherId) filters.push(eq(homework.setByEmployeeId, teacherId));
     const rows = await this.db
       .select({
         id: homework.id,
         homeworkDate: homework.homeworkDate,
+        submissionDate: homework.submissionDate,
+        evaluationDate: homework.evaluationDate,
+        marks: homework.marks,
         classId: homework.classId,
         className: classes.name,
         sectionId: homework.sectionId,
@@ -228,29 +261,40 @@ export class LearningService {
       .leftJoin(employees, eq(employees.id, homework.setByEmployeeId))
       .where(and(...filters))
       .orderBy(desc(homework.homeworkDate));
-    return rows.map((row) => ({ ...row, teacherName: row.teacherName ?? "Admin", sectionName: row.sectionName ?? "" }));
+    return rows.map((row) => ({
+      ...row,
+      teacherName: row.teacherName ?? "admin",
+      sectionName: row.sectionName ?? "",
+      evaluationDate: row.evaluationDate ?? null,
+    }));
   }
 
   async createHomework(tenantId: string, body: Record<string, unknown>) {
     const classId = required(body.classId, "Class");
     const subjectId = required(body.subjectId, "Subject");
+    const sectionId = required(body.sectionId, "Section");
     await this.requireClass(tenantId, classId);
     await this.requireSubject(tenantId, subjectId, classId);
-    const sectionId = optionalText(body.sectionId);
-    if (sectionId) await this.requireSection(tenantId, sectionId);
+    await this.requireClassSection(tenantId, classId, sectionId);
     const setBy = optionalText(body.setByEmployeeId);
     if (setBy) await this.requireEmployee(tenantId, setBy);
     const file = attachmentFrom(body);
+    const homeworkDate = dateKey(body.date, "Homework date");
+    const submissionDate = dateKey(body.submissionDate ?? body.date, "Submission date");
+    if (submissionDate < homeworkDate) throw new BadRequestException("Submission date cannot be before the homework date.");
     const [row] = await this.db
       .insert(homework)
       .values({
         tenantId,
-        homeworkDate: dateKey(body.date),
+        homeworkDate,
+        submissionDate,
+        evaluationDate: evaluationDateFrom(body, homeworkDate) ?? null,
+        marks: homeworkMarks(body.marks),
         classId,
         sectionId,
         subjectId,
         setByEmployeeId: setBy,
-        detail: required(body.detail, "Detail"),
+        detail: required(body.detail, "Description"),
         ...file,
       })
       .returning({ id: homework.id });
@@ -261,23 +305,32 @@ export class LearningService {
     const current = await this.requireHomework(tenantId, id);
     const classId = required(body.classId, "Class");
     const subjectId = required(body.subjectId, "Subject");
+    const sectionId = required(body.sectionId, "Section");
+    await this.requireClass(tenantId, classId);
     await this.requireSubject(tenantId, subjectId, classId);
-    const sectionId = optionalText(body.sectionId);
-    if (sectionId) await this.requireSection(tenantId, sectionId);
+    await this.requireClassSection(tenantId, classId, sectionId);
     const setBy = optionalText(body.setByEmployeeId);
     if (setBy) await this.requireEmployee(tenantId, setBy);
-    const file = body.attachmentData === undefined && body.attachmentName === undefined
-      ? { attachmentName: current.attachmentName, attachmentData: current.attachmentData }
-      : attachmentFrom(body);
+    const file =
+      body.attachmentData === undefined && body.attachmentName === undefined
+        ? { attachmentName: current.attachmentName, attachmentData: current.attachmentData }
+        : attachmentFrom(body);
+    const homeworkDate = dateKey(body.date, "Homework date");
+    const submissionDate = dateKey(body.submissionDate ?? body.date, "Submission date");
+    if (submissionDate < homeworkDate) throw new BadRequestException("Submission date cannot be before the homework date.");
+    const evaluationDate = evaluationDateFrom(body, homeworkDate);
     await this.db
       .update(homework)
       .set({
-        homeworkDate: dateKey(body.date),
+        homeworkDate,
+        submissionDate,
+        ...(evaluationDate !== undefined ? { evaluationDate } : {}),
+        marks: homeworkMarks(body.marks),
         classId,
         sectionId,
         subjectId,
         setByEmployeeId: setBy,
-        detail: required(body.detail, "Detail"),
+        detail: required(body.detail, "Description"),
         ...file,
         updatedAt: new Date(),
       })
@@ -285,8 +338,22 @@ export class LearningService {
     return { ok: true };
   }
 
-  async homeworkFile(tenantId: string, id: string) {
-    const row = await this.requireHomework(tenantId, id);
+  async evaluateHomework(user: AuthUser, id: string, body: Record<string, unknown>) {
+    const current = await this.requireHomework(user.tenantId, id);
+    const evaluationDate =
+      body.evaluationDate === null || body.evaluationDate === ""
+        ? null
+        : dateKey(body.evaluationDate ?? new Date().toISOString().slice(0, 10), "Evaluation date");
+    if (evaluationDate && evaluationDate < current.homeworkDate) {
+      throw new BadRequestException("Evaluation date cannot be before the homework date.");
+    }
+    await this.db.update(homework).set({ evaluationDate, updatedAt: new Date() }).where(eq(homework.id, id));
+    return { ok: true };
+  }
+
+  async homeworkFile(user: AuthUser, id: string) {
+    const row = await this.requireHomework(user.tenantId, id);
+    await this.assertHomeworkVisible(user, row);
     if (!row.attachmentData) throw new NotFoundException("This homework has no attachment");
     return { name: row.attachmentName, data: row.attachmentData };
   }
@@ -295,6 +362,30 @@ export class LearningService {
     await this.requireHomework(tenantId, id);
     await this.db.delete(homework).where(eq(homework.id, id));
     return { ok: true };
+  }
+
+  private async homeworkPortalScope(user: AuthUser, classId?: string, sectionId?: string) {
+    if (user.role !== "student" && user.role !== "parent") return null;
+    const ids = [...(await linkedStudentIds(this.db, user))];
+    if (!ids.length) throw new ForbiddenException("No student profile is linked to this login.");
+    const people = await this.db
+      .select({ classId: students.classId, sectionId: students.sectionId })
+      .from(students)
+      .where(and(eq(students.tenantId, user.tenantId), inArray(students.id, ids)));
+    const match = classId
+      ? people.find((person) => person.classId === classId && (!sectionId || !person.sectionId || person.sectionId === sectionId))
+      : people[0];
+    if (!match) throw new ForbiddenException("That class is not linked to this login.");
+    return match;
+  }
+
+  private async assertHomeworkVisible(user: AuthUser, row: { classId: string; sectionId: string | null }) {
+    const portal = await this.homeworkPortalScope(user, row.classId, row.sectionId ?? undefined);
+    if (!portal) return;
+    if (row.classId !== portal.classId) throw new ForbiddenException("That homework is not for this student.");
+    if (portal.sectionId && row.sectionId && row.sectionId !== portal.sectionId) {
+      throw new ForbiddenException("That homework is not for this student.");
+    }
   }
 
   private materialKind(value: unknown) {
@@ -1901,7 +1992,7 @@ export class LearningService {
         ),
       )
       .limit(1);
-    if (!row) throw new BadRequestException("Section is required");
+    if (!row) throw new BadRequestException("That section is not assigned to this class.");
     return sectionId;
   }
 
