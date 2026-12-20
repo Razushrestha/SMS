@@ -18,6 +18,7 @@ import { linkedStudentIds } from "../auth/children";
 type MarkStatus = "present" | "leave" | "absent" | "late" | "half_day" | "holiday";
 const STUDENT_STATUSES = ["present", "late", "absent", "half_day", "holiday"] as const;
 const EMPLOYEE_STATUSES = ["present", "leave", "absent"] as const;
+const STAFF_ROLES = ["principal", "management_staff", "teacher", "accountant", "store_manager", "other"] as const;
 
 function required(value: unknown, label: string) {
   if (typeof value !== "string" || value.trim().length === 0) {
@@ -381,12 +382,13 @@ export class AttendanceService {
     return row;
   }
 
-  async employeeSheet(tenantId: string, dateRaw: string) {
+  async employeeSheet(tenantId: string, dateRaw: string, staffRoleRaw?: string) {
     const date = dateKey(dateRaw);
-    const people = await this.activeEmployees(tenantId);
+    const staffRole = this.requireStaffRole(staffRoleRaw);
+    const people = await this.activeEmployees(tenantId, staffRole);
     const saved = people.length
       ? await this.db
-          .select({ employeeId: attendanceRecords.employeeId, status: attendanceRecords.status })
+          .select({ employeeId: attendanceRecords.employeeId, status: attendanceRecords.status, note: attendanceRecords.note })
           .from(attendanceRecords)
           .where(
             and(
@@ -399,23 +401,30 @@ export class AttendanceService {
             ),
           )
       : [];
-    const savedByEmployee = new Map(saved.map((row) => [row.employeeId, row.status]));
+    const savedByEmployee = new Map(saved.map((row) => [row.employeeId, row]));
     return {
       date,
-      rows: people.map((person) => ({
-        personId: person.id,
-        name: person.name,
-        staffRole: person.staffRole,
-        status: savedByEmployee.get(person.id) ?? "present",
-        saved: savedByEmployee.has(person.id),
-      })),
+      staffRole,
+      rows: people.map((person) => {
+        const mark = savedByEmployee.get(person.id);
+        return {
+          personId: person.id,
+          staffCode: person.staffCode,
+          name: person.name,
+          staffRole: person.staffRole,
+          status: mark?.status ?? "present",
+          note: mark?.note ?? "",
+          saved: Boolean(mark),
+        };
+      }),
     };
   }
 
   async saveEmployeeSheet(tenantId: string, actor: Actor, body: Record<string, unknown>) {
     const date = dateKey(body.date);
+    const staffRole = this.requireStaffRole(body.staffRole);
     const marks = parseMarks(body.marks, EMPLOYEE_STATUSES);
-    const people = await this.activeEmployees(tenantId);
+    const people = await this.activeEmployees(tenantId, staffRole);
     this.assertWholeSheet(
       people.map((person) => person.id),
       marks.map((mark) => mark.personId),
@@ -423,6 +432,49 @@ export class AttendanceService {
     );
     await this.upsertPeople(tenantId, actor, date, marks, "employee");
     return { message: "Attendance saved successfully." };
+  }
+
+  async importEmployeeSheet(tenantId: string, actor: Actor, body: Record<string, unknown>) {
+    const date = dateKey(body.date);
+    const staffRole = this.requireStaffRole(body.staffRole);
+    const people = await this.activeEmployees(tenantId, staffRole);
+    const byCode = new Map(people.map((person) => [person.staffCode.trim().toLowerCase(), person]));
+    const rows = Array.isArray(body.rows) ? body.rows : [];
+    if (!rows.length) throw new BadRequestException("Upload at least one attendance row.");
+    const marks = people.map((person) => ({ personId: person.id, status: "present" as MarkStatus, note: "" }));
+    const errors: Array<{ row: number; message: string }> = [];
+    for (const [index, item] of rows.entries()) {
+      if (!item || typeof item !== "object") {
+        errors.push({ row: index + 1, message: "Row is empty." });
+        continue;
+      }
+      const row = item as Record<string, unknown>;
+      const code = String(row.staffCode ?? row.staffNo ?? "").trim().toLowerCase();
+      const person = byCode.get(code);
+      if (!person) {
+        errors.push({ row: index + 1, message: "Staff no was not found for this role." });
+        continue;
+      }
+      const raw = String(row.status ?? "present").trim().toLowerCase().replace(/\s+/g, "_");
+      const status =
+        raw === "p" || raw === "present" || raw === "1"
+          ? "present"
+          : raw === "l" || raw === "leave" || raw === "on_leave" || raw === "2"
+            ? "leave"
+            : raw === "a" || raw === "absent" || raw === "3"
+              ? "absent"
+              : "";
+      if (!status) {
+        errors.push({ row: index + 1, message: "Status must be Present, Leave, or Absent." });
+        continue;
+      }
+      const note = String(row.note ?? "").trim();
+      const at = marks.findIndex((mark) => mark.personId === person.id);
+      if (at >= 0) marks[at] = { personId: person.id, status, note };
+    }
+    if (!people.length) throw new BadRequestException("There are no active employees in this role.");
+    await this.upsertPeople(tenantId, actor, date, marks, "employee");
+    return { message: `Imported attendance for ${people.length} staff.`, errors };
   }
 
   async studentReport(tenantId: string, fromRaw?: string, toRaw?: string, classId?: string) {
@@ -682,7 +734,7 @@ export class AttendanceService {
       for (const mark of marks) {
         const current = existingByPerson.get(mark.personId);
         if (current) {
-          if (current.status === mark.status && (kind === "employee" || current.note === (mark.note ?? ""))) continue;
+          if (current.status === mark.status && current.note === (mark.note ?? "")) continue;
           if (current.status !== mark.status) changes.push({ personId: mark.personId, from: current.status, to: mark.status });
           await tx
             .update(attendanceRecords)
@@ -782,11 +834,25 @@ export class AttendanceService {
       .orderBy(asc(students.registrationNo));
   }
 
-  private activeEmployees(tenantId: string) {
+  private requireStaffRole(value: unknown) {
+    const role = required(value, "Role");
+    if (!STAFF_ROLES.includes(role as (typeof STAFF_ROLES)[number])) {
+      throw new BadRequestException("Choose a valid role");
+    }
+    return role as (typeof STAFF_ROLES)[number];
+  }
+
+  private activeEmployees(tenantId: string, staffRole?: (typeof STAFF_ROLES)[number]) {
     return this.db
-      .select({ id: employees.id, name: employees.name, staffRole: employees.staffRole })
+      .select({ id: employees.id, staffCode: employees.staffCode, name: employees.name, staffRole: employees.staffRole })
       .from(employees)
-      .where(and(eq(employees.tenantId, tenantId), eq(employees.status, "active")))
+      .where(
+        and(
+          eq(employees.tenantId, tenantId),
+          eq(employees.status, "active"),
+          ...(staffRole ? [eq(employees.staffRole, staffRole)] : []),
+        ),
+      )
       .orderBy(asc(employees.name));
   }
 }

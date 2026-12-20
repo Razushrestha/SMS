@@ -22,6 +22,7 @@ import {
   institutes,
   products,
   salaryPayments,
+  staffDepartments,
   smsAccounts,
   smsMessages,
   smsOptOuts,
@@ -73,6 +74,8 @@ function dayKey(value: string | undefined, label: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new BadRequestException(`Choose a ${label}`);
   return day;
 }
+
+const STAFF_ROLES = ["principal", "management_staff", "teacher", "accountant", "store_manager", "other"] as const;
 
 function monthKey(value: unknown) {
   const month = required(value, "Month");
@@ -841,6 +844,55 @@ export class FinanceService {
       month,
       rows,
       totals: { discount: money(totals.discount), billed: money(totals.billed), deposited: money(totals.deposited), owing: money(totals.owing) },
+    };
+  }
+
+  async payrollGenerate(tenantId: string, staffRoleRaw: string, monthRaw: string) {
+    const month = monthKey(monthRaw);
+    const staffRole = required(staffRoleRaw, "Role");
+    if (!STAFF_ROLES.includes(staffRole as (typeof STAFF_ROLES)[number])) {
+      throw new BadRequestException("Choose a valid role");
+    }
+    const people = await this.db
+      .select({
+        id: employees.id,
+        staffCode: employees.staffCode,
+        name: employees.name,
+        staffRole: employees.staffRole,
+        monthlySalary: employees.monthlySalary,
+        department: staffDepartments.name,
+      })
+      .from(employees)
+      .leftJoin(staffDepartments, eq(staffDepartments.id, employees.departmentId))
+      .where(and(eq(employees.tenantId, tenantId), eq(employees.status, "active"), eq(employees.staffRole, staffRole as (typeof STAFF_ROLES)[number])))
+      .orderBy(asc(employees.name));
+    const payments = people.length
+      ? await this.db
+          .select()
+          .from(salaryPayments)
+          .where(and(eq(salaryPayments.tenantId, tenantId), eq(salaryPayments.salaryMonth, month)))
+      : [];
+    const paidByEmployee = new Map(payments.map((row) => [row.employeeId, row]));
+    return {
+      month,
+      staffRole,
+      rows: people.map((person) => {
+        const payment = paidByEmployee.get(person.id);
+        return {
+          id: person.id,
+          staffCode: person.staffCode,
+          name: person.name,
+          staffRole: person.staffRole,
+          department: person.department ?? "",
+          basicSalary: person.monthlySalary,
+          paymentId: payment?.id ?? null,
+          bonus: payment?.bonus ?? "0.00",
+          deduction: payment?.deduction ?? "0.00",
+          net: payment?.net ?? person.monthlySalary,
+          paidOn: payment?.paidOn ?? null,
+          generated: Boolean(payment),
+        };
+      }),
     };
   }
 

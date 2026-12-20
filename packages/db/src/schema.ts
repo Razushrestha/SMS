@@ -146,6 +146,8 @@ export const employees = pgTable("employees", {
   dateOfBirth: date("date_of_birth"),
   address: text("address"),
   photoUrl: text("photo_url"),
+  departmentId: uuid("department_id").references(() => staffDepartments.id, { onDelete: "set null" }),
+  designationId: uuid("designation_id").references(() => staffDesignations.id, { onDelete: "set null" }),
   showOnWebsite: boolean("show_on_website").notNull().default(false),
   status: personStatus("status").notNull().default("active"),
   portalUsername: text("portal_username"),
@@ -155,6 +157,32 @@ export const employees = pgTable("employees", {
   uniqueIndex("employees_portal_username").on(table.tenantId, table.portalUsername),
   uniqueIndex("employees_tenant_code").on(table.tenantId, table.staffCode),
 ]);
+
+export const staffDepartments = pgTable(
+  "staff_departments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [uniqueIndex("staff_departments_tenant_name").on(table.tenantId, table.name)],
+);
+
+export const staffDesignations = pgTable(
+  "staff_designations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [uniqueIndex("staff_designations_tenant_name").on(table.tenantId, table.name)],
+);
 
 export const employeeFormSettings = pgTable("employee_form_settings", {
   tenantId: uuid("tenant_id")
@@ -279,6 +307,96 @@ export const assignedSubjects = pgTable(
   },
   (table) => [uniqueIndex("assigned_subject_once").on(table.classId, table.sectionId, table.catalogId)],
 );
+
+export const teacherEvaluations = pgTable("teacher_evaluations", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  tenantId: uuid("tenant_id")
+    .notNull()
+    .references(() => tenants.id, { onDelete: "cascade" }),
+  teacherId: uuid("teacher_id")
+    .notNull()
+    .references(() => employees.id, { onDelete: "cascade" }),
+  classId: uuid("class_id")
+    .notNull()
+    .references(() => classes.id, { onDelete: "cascade" }),
+  sectionId: uuid("section_id").references(() => academicSections.id, { onDelete: "set null" }),
+  subjectId: uuid("subject_id").references(() => subjects.id, { onDelete: "set null" }),
+  submittedBy: text("submitted_by").notNull(),
+  rating: numeric("rating", { precision: 4, scale: 1 }).notNull(),
+  comment: text("comment").notNull().default(""),
+  status: text("status").notNull().default("pending"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const teacherEvaluationSettings = pgTable("teacher_evaluation_settings", {
+  tenantId: uuid("tenant_id")
+    .primaryKey()
+    .references(() => tenants.id, { onDelete: "cascade" }),
+  evaluationEnabled: boolean("evaluation_enabled").notNull().default(true),
+  approvalMode: text("approval_mode").notNull().default("auto"),
+  submittedBy: text("submitted_by").notNull().default("student"),
+  submissionTime: text("submission_time").notNull().default("any"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const hrSettings = pgTable("hr_settings", {
+  tenantId: uuid("tenant_id")
+    .primaryKey()
+    .references(() => tenants.id, { onDelete: "cascade" }),
+  dueFeesLogin: boolean("due_fees_login").notNull().default(true),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const leaveTypes = pgTable(
+  "leave_types",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+  },
+  (table) => [uniqueIndex("leave_types_tenant_name").on(table.tenantId, table.name)],
+);
+
+export const leaveDefines = pgTable(
+  "leave_defines",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tenantId: uuid("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    typeId: uuid("type_id")
+      .notNull()
+      .references(() => leaveTypes.id, { onDelete: "cascade" }),
+    staffRole: text("staff_role").notNull(),
+    days: integer("days").notNull().default(0),
+  },
+  (table) => [uniqueIndex("leave_defines_once").on(table.tenantId, table.typeId, table.staffRole)],
+);
+
+export const leaveApplications = pgTable("leave_applications", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  tenantId: uuid("tenant_id")
+    .notNull()
+    .references(() => tenants.id, { onDelete: "cascade" }),
+  applicantUserId: uuid("applicant_user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  employeeId: uuid("employee_id").references(() => employees.id, { onDelete: "set null" }),
+  typeId: uuid("type_id")
+    .notNull()
+    .references(() => leaveTypes.id, { onDelete: "restrict" }),
+  applyDate: date("apply_date").notNull(),
+  fromDate: date("from_date").notNull(),
+  toDate: date("to_date").notNull(),
+  days: integer("days").notNull(),
+  reason: text("reason").notNull().default(""),
+  fileName: text("file_name"),
+  fileData: text("file_data"),
+  status: text("status").notNull().default("pending"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
 
 export const families = pgTable(
   "families",

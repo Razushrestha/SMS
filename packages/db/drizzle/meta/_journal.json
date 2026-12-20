@@ -834,6 +834,55 @@
       "when": 1804300000000,
       "tag": "0118_online_exam_section",
       "breakpoints": true
+    },
+    {
+      "idx": 119,
+      "version": "7",
+      "when": 1804400000000,
+      "tag": "0119_staff_designations",
+      "breakpoints": true
+    },
+    {
+      "idx": 120,
+      "version": "7",
+      "when": 1804500000000,
+      "tag": "0120_staff_departments",
+      "breakpoints": true
+    },
+    {
+      "idx": 121,
+      "version": "7",
+      "when": 1804600000000,
+      "tag": "0121_staff_directory",
+      "breakpoints": true
+    },
+    {
+      "idx": 122,
+      "version": "7",
+      "when": 1804700000000,
+      "tag": "0122_teacher_evaluations",
+      "breakpoints": true
+    },
+    {
+      "idx": 123,
+      "version": "7",
+      "when": 1804800000000,
+      "tag": "0123_teacher_evaluation_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 124,
+      "version": "7",
+      "when": 1804900000000,
+      "tag": "0124_staff_leaves",
+      "breakpoints": true
+    },
+    {
+      "idx": 125,
+      "version": "7",
+      "when": 1805000000000,
+      "tag": "0125_hr_settings",
+      "breakpoints": true
     }
   ]
 }

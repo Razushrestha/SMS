@@ -58,6 +58,11 @@ export class SchoolController {
     return this.school.createEmployee(user.tenantId, body);
   }
 
+  @Patch("employees/:id/status")
+  setEmployeeStatus(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: Record<string, unknown>) {
+    return this.school.setEmployeeStatus(user.tenantId, id, body);
+  }
+
   @Patch("employees/:id")
   updateEmployee(@CurrentUser() user: AuthUser, @Param("id") id: string, @Body() body: Record<string, unknown>) {
     return this.school.updateEmployee(user.tenantId, id, body);

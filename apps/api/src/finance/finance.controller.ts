@@ -213,6 +213,11 @@ export class FinanceController {
     return this.finance.salarySheet(user.tenantId, month);
   }
 
+  @Get("salary/payroll")
+  payrollGenerate(@CurrentUser() user: AuthUser, @Query("staffRole") staffRole: string, @Query("month") month: string) {
+    return this.finance.payrollGenerate(user.tenantId, staffRole ?? "", month);
+  }
+
   @Get("salary/report")
   salaryReport(@CurrentUser() user: AuthUser, @Query("month") month: string) {
     return this.finance.salaryReport(user.tenantId, month);

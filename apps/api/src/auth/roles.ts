@@ -6,6 +6,7 @@ const schoolMenus = [
   "/admin/settings/school",
   "/admin/settings/account",
   "/admin/employees",
+  "/admin/hr",
   "/admin/classes",
   "/admin/subjects",
   "/admin/students",
@@ -47,7 +48,7 @@ export const menusByRole: Record<string, string[]> = {
   admin: ["*"],
   platform: ["/platform"],
   principal: schoolMenus,
-  teacher: ["/admin", "/admin/assistant", "/admin/classes", "/admin/subjects", "/admin/students", "/admin/attendance", "/admin/homework", "/admin/office", "/admin/exams", "/admin/exam-plan", "/admin/online-exam", "/admin/tests", "/admin/report-cards", "/admin/certificates", "/admin/messages", "/admin/live", "/admin/lms", "/admin/question-paper", "/admin/timetable", "/admin/behaviour", "/admin/library", "/admin/transport", "/admin/dormitory", "/admin/settings/account"],
+  teacher: ["/admin", "/admin/assistant", "/admin/classes", "/admin/subjects", "/admin/students", "/admin/attendance", "/admin/homework", "/admin/office", "/admin/exams", "/admin/exam-plan", "/admin/online-exam", "/admin/tests", "/admin/report-cards", "/admin/certificates", "/admin/messages", "/admin/live", "/admin/lms", "/admin/question-paper", "/admin/timetable", "/admin/behaviour", "/admin/library", "/admin/transport", "/admin/dormitory", "/admin/hr", "/admin/settings/account"],
   accountant: ["/admin", "/admin/assistant", "/admin/students", "/admin/families", "/admin/accounts", "/admin/fees", "/admin/salary", "/admin/sms", "/admin/reports", "/admin/audit", "/admin/settings/account"],
   store_manager: ["/admin", "/admin/assistant", "/admin/students", "/admin/store", "/admin/settings/account"],
   employee: ["/admin", "/admin/assistant", "/admin/attendance", "/admin/messages", "/admin/gps/drive", "/admin/settings/account"],
@@ -80,6 +81,7 @@ export function canOpen(role: string, path: string) {
 
 const areas: Array<[string, string]> = [
   ["/employees", "/admin/employees"],
+  ["/hr", "/admin/hr"],
   ["/classes", "/admin/classes"],
   ["/class-teachers", "/admin/academics/class-teachers"],
   ["/sections", "/admin/academics/sections"],

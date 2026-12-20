@@ -1,58 +1,78 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
-import { Field, control } from "@/components/auth-card";
-import { DataCard, PageChrome } from "@/components/page-chrome";
-import { api, type Institute } from "@/lib/api";
-import { roleLabel } from "@/lib/school";
+import Link from "next/link";
+import { FormEvent, useState } from "react";
+import { api } from "@/lib/api";
 import { today } from "@/lib/dates";
+import { roleLabel, staffRoles } from "@/lib/school";
+import { materialPrettyDate } from "@/lib/study-materials";
 
-type SheetRow = { personId: string; name: string; staffRole: string; status: "present" | "leave" | "absent"; saved: boolean };
-type Sheet = { date: string; rows: SheetRow[] };
+type Status = "present" | "leave" | "absent";
+type SheetRow = {
+  personId: string;
+  staffCode: string;
+  name: string;
+  staffRole: string;
+  status: Status;
+  note: string;
+  saved: boolean;
+};
+type Sheet = { date: string; staffRole: string; rows: SheetRow[] };
 
-const statusLabel: Record<string, string> = { present: "Present", leave: "On Leave", absent: "Absent" };
-
-const choices = [
+const choices: Array<{ value: Status; label: string }> = [
   { value: "present", label: "Present" },
   { value: "leave", label: "Leave" },
   { value: "absent", label: "Absent" },
-] as const;
+];
 
 export default function EmployeeAttendancePage() {
+  const [staffRole, setStaffRole] = useState("");
+  const [date, setDate] = useState(today());
   const [sheet, setSheet] = useState<Sheet | null>(null);
-  const [institute, setInstitute] = useState<Institute | null>(null);
-  const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    api<{ institute: Institute }>("/institute")
-      .then((profile) => setInstitute(profile.institute))
-      .catch((err: Error) => setError(err.message));
-  }, []);
-
-  async function openSheet(event: FormEvent<HTMLFormElement>) {
+  async function search(event: FormEvent) {
     event.preventDefault();
-    const date = String(new FormData(event.currentTarget).get("date"));
+    if (!staffRole) {
+      setError("Role is required.");
+      return;
+    }
+    if (!date) {
+      setError("Attendance date is required.");
+      return;
+    }
+    setBusy(true);
     setError("");
     setMessage("");
     try {
-      setSheet(await api<Sheet>(`/attendance/employees?date=${date}`));
+      const query = new URLSearchParams({ date, staffRole });
+      setSheet(await api<Sheet>(`/attendance/employees?${query.toString()}`));
     } catch (err) {
       setSheet(null);
       setError(err instanceof Error ? err.message : "Could not open the sheet");
+    } finally {
+      setBusy(false);
     }
   }
 
-  function setStatus(personId: string, status: SheetRow["status"]) {
+  function setStatus(personId: string, status: Status) {
     setSheet((current) =>
-      current
-        ? { ...current, rows: current.rows.map((row) => (row.personId === personId ? { ...row, status } : row)) }
-        : current,
+      current ? { ...current, rows: current.rows.map((row) => (row.personId === personId ? { ...row, status } : row)) } : current,
+    );
+  }
+
+  function setNote(personId: string, note: string) {
+    setSheet((current) =>
+      current ? { ...current, rows: current.rows.map((row) => (row.personId === personId ? { ...row, note } : row)) } : current,
     );
   }
 
   async function save() {
     if (!sheet) return;
+    setSaving(true);
     setError("");
     setMessage("");
     try {
@@ -60,126 +80,151 @@ export default function EmployeeAttendancePage() {
         method: "POST",
         body: JSON.stringify({
           date: sheet.date,
-          marks: sheet.rows.map((row) => ({ personId: row.personId, status: row.status })),
+          staffRole: sheet.staffRole,
+          marks: sheet.rows.map((row) => ({ personId: row.personId, status: row.status, note: row.note })),
         }),
       });
       setMessage(result.message);
       setSheet({ ...sheet, rows: sheet.rows.map((row) => ({ ...row, saved: true })) });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save attendance");
+    } finally {
+      setSaving(false);
     }
   }
 
   return (
-    <PageChrome icon="fa-light fa-briefcase" crumbs={[{ label: "Attendance", href: "/admin/attendance" }, { label: "Mark or update Employee Attendance" }]}>
-      <div className="esk-att-wrap print:hidden">
-        <div className="esk-att-card">
-          <div className="esk-att-section">
-            <span className="esk-att-num">1</span>
-            <strong>Select Date</strong>
-          </div>
-          <form onSubmit={openSheet}>
-            <div className="esk-att-grid" style={{ gridTemplateColumns: "1fr" }}>
-              <Field label="Date *">
-                <input className={control} name="date" type="date" defaultValue={today()} required />
-              </Field>
-            </div>
-            <div className="esk-att-actions">
-              <button className="esk-btn-primary" type="submit"><i className="fa-light fa-check" /> Submit</button>
-            </div>
-          </form>
-        </div>
+    <section className="ms-page att-page satt-page">
+      <div className="aq-top print:hidden">
+        <h1>Staff Attendance</h1>
+        <nav className="aq-crumb">
+          <Link href="/admin">Dashboard</Link>
+          <span>|</span>
+          <span>Human Resource</span>
+          <span>|</span>
+          <strong>Staff Attendance</strong>
+        </nav>
       </div>
+      {error ? <p className="sl-error print:hidden">{error}</p> : null}
+      {message ? <p className="sl-note print:hidden">{message}</p> : null}
 
-      {error ? <p className="mt-3 text-center text-sm text-red-600 print:hidden">{error}</p> : null}
-      {message ? <p className="mt-3 text-center text-sm text-[var(--esk-purple)] print:hidden">{message}</p> : null}
+      <form className="sa-card ms-criteria hw-criteria satt-criteria print:hidden" onSubmit={(event) => void search(event)}>
+        <div className="sa-toolbar">
+          <h2>Select Criteria</h2>
+          <Link className="sa-add" href="/admin/attendance/employees/import">
+            <i className="fa-solid fa-plus" /> Import Attendance
+          </Link>
+        </div>
+        <Link className="os-fab" href="/admin" title="Dashboard">
+          <i className="fa-solid fa-house" />
+        </Link>
+        <div className="satt-filters">
+          <label className="sa-field">
+            <span>
+              Role <i>*</i>
+            </span>
+            <select
+              value={staffRole}
+              onChange={(event) => {
+                setStaffRole(event.target.value);
+                setSheet(null);
+              }}
+              required
+            >
+              <option value="">Select Role *</option>
+              {staffRoles.map((role) => (
+                <option key={role.value} value={role.value}>
+                  {role.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="sa-field">
+            <span>
+              Attendance Date <i>*</i>
+            </span>
+            <input type="date" value={date} onChange={(event) => setDate(event.target.value)} required />
+          </label>
+        </div>
+        <div className="ms-search">
+          <button className="sa-save" type="submit" disabled={busy}>
+            <i className="fa-solid fa-magnifying-glass" /> {busy ? "Searching…" : "Search"}
+          </button>
+        </div>
+      </form>
 
       {sheet ? (
-        <>
-          <div className="print:hidden">
-            <DataCard>
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 px-1">
-                <p className="text-sm font-medium">{sheet.date}</p>
-                <div className="flex flex-wrap gap-2">
-                  <button className="esk-btn-ghost" type="button" onClick={() => window.print()} disabled={sheet.rows.length === 0}>
-                    <i className="fa-light fa-print" /> Print
-                  </button>
-                  <button className="esk-btn-primary" type="button" onClick={() => void save()} disabled={sheet.rows.length === 0}>
-                    <i className="fa-light fa-floppy-disk" /> Save attendance
-                  </button>
-                </div>
-              </div>
-              {sheet.rows.length === 0 ? (
-                <div className="esk-empty">
-                  <div><i className="fa-light fa-briefcase" /></div>
-                  <h5>No Active Employees</h5>
-                  <p>There are no active employees to mark.</p>
-                </div>
-              ) : (
-                <table className="esk-table">
+        <article className="sa-card att-sheet">
+          <div className="att-sheet-head">
+            <h2>
+              Staff Attendance
+              <span>
+                | Role : {roleLabel(sheet.staffRole)}
+                {`, Date : ${materialPrettyDate(sheet.date)}`}
+              </span>
+            </h2>
+          </div>
+          {sheet.rows.length === 0 ? (
+            <p className="sm-empty-msg att-empty">No Data Available In Table</p>
+          ) : (
+            <>
+              <div className="esk-table-scroll">
+                <table className="esk-table aq-table vb-table att-table">
                   <thead>
                     <tr>
-                      <th>Name</th>
+                      <th>Staff No</th>
+                      <th>Staff Name</th>
                       <th>Role</th>
-                      <th>Status</th>
+                      <th>Attendance</th>
+                      <th>Note</th>
                     </tr>
                   </thead>
                   <tbody>
                     {sheet.rows.map((row) => (
                       <tr key={row.personId}>
+                        <td>{row.staffCode}</td>
                         <td>
                           {row.name}
                           {row.saved ? null : <span className="ml-2 text-xs text-[var(--esk-muted)]">not saved</span>}
                         </td>
                         <td>{roleLabel(row.staffRole)}</td>
                         <td>
-                          <div className="esk-att-status">
+                          <div className="att-radios">
                             {choices.map((choice) => (
-                              <label key={choice.value} className={`esk-att-choice ${row.status === choice.value ? "active" : ""}`}>
-                                <input type="radio" name={row.personId} checked={row.status === choice.value} onChange={() => setStatus(row.personId, choice.value)} />
+                              <label key={choice.value}>
+                                <input
+                                  type="radio"
+                                  name={`att-${row.personId}`}
+                                  checked={row.status === choice.value}
+                                  onChange={() => setStatus(row.personId, choice.value)}
+                                />
                                 {choice.label}
                               </label>
                             ))}
                           </div>
                         </td>
+                        <td>
+                          <input
+                            className="att-note"
+                            value={row.note}
+                            placeholder="ADD NOTE HERE"
+                            onChange={(event) => setNote(row.personId, event.target.value)}
+                          />
+                        </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
-              )}
-            </DataCard>
-          </div>
-          {sheet.rows.length ? (
-            <article className="esk-report-doc mt-4 hidden print:block">
-              <header className="esk-letter-head">
-                {institute?.logoUrl ? <img alt="" src={institute.logoUrl} /> : <i className="fa-light fa-briefcase text-2xl text-[var(--esk-purple)]" />}
-                <div>
-                  <h2>Employee attendance sheet</h2>
-                  <p>{institute?.name ?? "School"} · {sheet.date}</p>
-                </div>
-              </header>
-              <table className="esk-receipt-table">
-                <thead>
-                  <tr>
-                    <th>Name</th>
-                    <th>Role</th>
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {sheet.rows.map((row) => (
-                    <tr key={row.personId}>
-                      <td>{row.name}</td>
-                      <td>{roleLabel(row.staffRole)}</td>
-                      <td>{statusLabel[row.status] ?? row.status}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </article>
-          ) : null}
-        </>
+              </div>
+              <div className="att-save">
+                <button className="sa-save" type="button" disabled={saving} onClick={() => void save()}>
+                  {saving ? "Saving…" : "Save Attendance"}
+                </button>
+              </div>
+            </>
+          )}
+        </article>
       ) : null}
-    </PageChrome>
+    </section>
   );
 }

@@ -11682,6 +11682,135 @@ video {
   padding: 0 10px;
 }
 
+.satt-page .satt-criteria {
+  overflow: visible;
+}
+
+.satt-filters {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px 48px;
+  align-items: end;
+}
+
+.satt-page .satt-criteria .sa-toolbar {
+  padding-right: 36px;
+}
+
+.satt-page .satt-criteria .sa-add {
+  border-radius: 999px;
+}
+
+.satt-page .satt-criteria .os-fab {
+  top: 18px;
+  right: -18px;
+  transform: none;
+}
+
+.satt-page .satt-file {
+  grid-column: 1 / -1;
+}
+
+.payg-filters {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.tev-filters {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px 14px;
+  align-items: end;
+}
+
+.tev-page .tev-criteria .sa-toolbar {
+  padding-right: 36px;
+}
+
+.tev-page .tev-criteria .os-fab {
+  top: 18px;
+  right: -18px;
+  transform: none;
+}
+
+.tev-page .tev-list .sm-list-head {
+  margin-bottom: 8px;
+}
+
+.tev-page .vb-table td:nth-child(8) {
+  text-align: center;
+}
+
+.tev-page .vb-table td[colspan] {
+  text-align: center;
+  color: #9ca3af;
+}
+
+.tev-filters.tev-teacher {
+  grid-template-columns: 1fr 1fr;
+  gap: 16px 48px;
+}
+
+@media (max-width: 720px) {
+  .tev-filters,
+  .tev-filters.tev-teacher {
+    grid-template-columns: 1fr;
+  }
+}
+
+.payg-page .payg-form .ms-search {
+  gap: 10px;
+}
+
+.payg-page .sm-list-head h2 span {
+  margin-left: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  color: #6b7280;
+}
+
+@media (max-width: 900px) {
+  .payg-filters {
+    grid-template-columns: 1fr;
+  }
+}
+
+.stl-filters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px 28px;
+  align-items: end;
+}
+
+.stl-page .stl-criteria .sa-toolbar {
+  padding-right: 36px;
+}
+
+.stl-page .stl-criteria .sa-add {
+  border-radius: 999px;
+}
+
+.stl-page .stl-criteria .os-fab {
+  top: 18px;
+  right: -18px;
+  transform: none;
+}
+
+.stl-list .vb-table td:nth-child(8) {
+  text-align: center;
+}
+
+@media (max-width: 900px) {
+  .stl-filters {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 800px) {
+  .satt-filters {
+    grid-template-columns: 1fr;
+  }
+}
+
 .att-save {
   display: flex;
   justify-content: center;
@@ -12218,6 +12347,119 @@ video {
   position: absolute;
   top: 78px;
   right: -18px;
+}
+
+.tes-legend {
+  margin: 0 0 10px;
+  color: #5b5678;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.tes-card .brs-options {
+  margin-bottom: 16px;
+}
+
+.alv-page .alv-remain {
+  position: relative;
+  overflow: visible;
+  margin-bottom: 16px;
+}
+
+.alv-page .alv-remain .sa-toolbar {
+  padding-right: 36px;
+}
+
+.alv-page .alv-remain .os-fab {
+  top: 18px;
+  right: -18px;
+  transform: none;
+}
+
+.alv-page .alv-remain table thead th {
+  text-transform: uppercase;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: #8b86a6;
+}
+
+.alv-empty-remain {
+  height: 12px;
+  border: 0;
+}
+
+.alv-layout {
+  display: grid;
+  grid-template-columns: minmax(280px, 340px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.alv-form h2 {
+  margin: 0 0 14px;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--esk-navy);
+}
+
+.alv-form .sa-field {
+  margin-bottom: 12px;
+}
+
+.alv-form .vb-save {
+  display: block;
+  margin: 16px auto 0;
+  min-width: 180px;
+}
+
+.alv-list .sm-list-head h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--esk-navy);
+}
+
+.alv-list .vb-table td[colspan] {
+  text-align: center;
+  color: #9ca3af;
+}
+
+.alv-list .vb-table td:nth-child(6) {
+  text-align: center;
+}
+
+@media (max-width: 980px) {
+  .alv-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.alr-list {
+  position: relative;
+  overflow: visible;
+}
+
+.alr-list .os-fab {
+  top: 18px;
+  right: -18px;
+  transform: none;
+}
+
+.alr-list .sm-list-head {
+  padding-right: 36px;
+}
+
+.alr-list .vb-table td:nth-child(8) {
+  text-align: center;
+}
+
+.ldf-page .alv-list .vb-table td:nth-child(5) {
+  text-align: center;
+}
+
+.lty-page .alv-list .vb-table td:nth-child(2) {
+  text-align: center;
+  width: 160px;
 }
 
 .brm-child {

@@ -16,6 +16,8 @@ import {
   employeeFormSettings,
   employees,
   salaryPayments,
+  staffDepartments,
+  staffDesignations,
   academicSections,
   assignedSubjects,
   classSectionAssignments,
@@ -343,8 +345,71 @@ export class SchoolService {
   }
 
   async listEmployees(tenantId: string) {
-    const rows = await this.db.select().from(employees).where(eq(employees.tenantId, tenantId)).orderBy(employees.name);
-    return rows.map(withStaffDesignation);
+    const rows = await this.db
+      .select({
+        id: employees.id,
+        staffCode: employees.staffCode,
+        name: employees.name,
+        phone: employees.phone,
+        email: employees.email,
+        staffRole: employees.staffRole,
+        status: employees.status,
+        photoUrl: employees.photoUrl,
+        departmentId: employees.departmentId,
+        designationId: employees.designationId,
+        departmentName: staffDepartments.name,
+        designationName: staffDesignations.name,
+      })
+      .from(employees)
+      .leftJoin(staffDepartments, eq(staffDepartments.id, employees.departmentId))
+      .leftJoin(staffDesignations, eq(staffDesignations.id, employees.designationId))
+      .where(eq(employees.tenantId, tenantId))
+      .orderBy(employees.name);
+    return rows.map((row) => ({
+      id: row.id,
+      staffCode: row.staffCode,
+      name: row.name,
+      phone: row.phone,
+      email: row.email,
+      staffRole: row.staffRole,
+      status: row.status,
+      photoUrl: row.photoUrl,
+      departmentId: row.departmentId,
+      designationId: row.designationId,
+      department: row.departmentName ?? "",
+      designation: row.designationName ?? STAFF_ROLE_LABELS[row.staffRole as (typeof STAFF_ROLES)[number]] ?? row.staffRole,
+    }));
+  }
+
+  async setEmployeeStatus(tenantId: string, id: string, body: Record<string, unknown>) {
+    await this.getEmployee(tenantId, id);
+    const status = body.status === "inactive" ? "inactive" : "active";
+    await this.db.update(employees).set({ status }).where(and(eq(employees.id, id), eq(employees.tenantId, tenantId)));
+    const [row] = await this.db
+      .select({
+        id: employees.id,
+        staffCode: employees.staffCode,
+        name: employees.name,
+        phone: employees.phone,
+        email: employees.email,
+        staffRole: employees.staffRole,
+        status: employees.status,
+        photoUrl: employees.photoUrl,
+        departmentId: employees.departmentId,
+        designationId: employees.designationId,
+        departmentName: staffDepartments.name,
+        designationName: staffDesignations.name,
+      })
+      .from(employees)
+      .leftJoin(staffDepartments, eq(staffDepartments.id, employees.departmentId))
+      .leftJoin(staffDesignations, eq(staffDesignations.id, employees.designationId))
+      .where(and(eq(employees.id, id), eq(employees.tenantId, tenantId)))
+      .limit(1);
+    return {
+      ...row,
+      department: row?.departmentName ?? "",
+      designation: row?.designationName ?? STAFF_ROLE_LABELS[row?.staffRole as (typeof STAFF_ROLES)[number]] ?? row?.staffRole,
+    };
   }
 
   async getEmployee(tenantId: string, id: string) {

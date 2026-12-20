@@ -50,13 +50,18 @@ export class AttendanceController {
   }
 
   @Get("employees")
-  employeeSheet(@CurrentUser() user: AuthUser, @Query("date") date: string) {
-    return this.attendance.employeeSheet(user.tenantId, date);
+  employeeSheet(@CurrentUser() user: AuthUser, @Query("date") date: string, @Query("staffRole") staffRole?: string) {
+    return this.attendance.employeeSheet(user.tenantId, date, staffRole);
   }
 
   @Post("employees")
   saveEmployees(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
     return this.attendance.saveEmployeeSheet(user.tenantId, user, body);
+  }
+
+  @Post("employees/import")
+  importEmployees(@CurrentUser() user: AuthUser, @Body() body: Record<string, unknown>) {
+    return this.attendance.importEmployeeSheet(user.tenantId, user, body);
   }
 
   @Get("reports/students")

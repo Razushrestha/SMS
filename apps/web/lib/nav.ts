@@ -240,6 +240,52 @@ export const nav: NavItem[] = [
     ],
   },
   {
+    label: "Human Resource",
+    icon: "fa-light fa-users",
+    group: "HR",
+    children: [
+      { label: "Designation", href: "/admin/hr/designations" },
+      { label: "Department", href: "/admin/hr/departments" },
+      { label: "Add Staff", href: "/admin/employees/new" },
+      { label: "Staff Directory", href: "/admin/employees" },
+      { label: "Staff Attendance", href: "/admin/attendance/employees" },
+      { label: "Payroll", href: "/admin/salary" },
+    ],
+  },
+  {
+    label: "Teacher Evaluation",
+    icon: "fa-light fa-star",
+    group: "HR",
+    children: [
+      { label: "Approved Report", href: "/admin/hr/evaluation/approved" },
+      { label: "Pending Report", href: "/admin/hr/evaluation/pending" },
+      { label: "Teacher Wise Report", href: "/admin/hr/evaluation/teacher-wise" },
+      { label: "Settings", href: "/admin/hr/evaluation/settings" },
+    ],
+  },
+  {
+    label: "Leave",
+    icon: "fa-light fa-calendar",
+    group: "HR",
+    children: [
+      { label: "Apply Leave", href: "/admin/hr/leave/apply" },
+      { label: "Approve Leave Request", href: "/admin/hr/leave/approve" },
+      { label: "Pending Leave Request", href: "/admin/hr/leave/pending" },
+      { label: "Leave Define", href: "/admin/hr/leave/define" },
+      { label: "Leave Type", href: "/admin/hr/leave/types" },
+    ],
+  },
+  {
+    label: "Role & Permission",
+    icon: "fa-light fa-user-lock",
+    group: "HR",
+    children: [
+      { label: "Login Permission", href: "/admin/employees/login" },
+      { label: "Role", href: "/admin/settings/roles" },
+      { label: "Due Fees Login Permission", href: "/admin/hr/roles/due-fees-login" },
+    ],
+  },
+  {
     label: "Employees",
     icon: "fa-light fa-briefcase",
     children: [

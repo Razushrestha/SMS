@@ -1,6 +1,6 @@
 import { randomBytes } from "crypto";
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, UnauthorizedException } from "@nestjs/common";
-import { classes, employees, institutes, parentStudents, products, sessions, statementEntries, storeOrderLines, storeOrders, students, supportLoginTokens, tenantPlans, tenants, users, type Database } from "@nepatronix/db";
+import { classes, employees, feeInvoices, hrSettings, institutes, parentStudents, products, sessions, statementEntries, storeOrderLines, storeOrders, students, supportLoginTokens, tenantPlans, tenants, users, type Database } from "@nepatronix/db";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { DB } from "../db/db.module";
 import { type AuthUser } from "./current-user.decorator";
@@ -80,6 +80,7 @@ export class AuthService {
         email: users.email,
         role: users.role,
         tenantId: users.tenantId,
+        studentId: users.studentId,
         passwordHash: users.passwordHash,
       })
       .from(users)
@@ -88,6 +89,7 @@ export class AuthService {
     if (!user || !verifyPassword(password, user.passwordHash)) {
       throw new UnauthorizedException("Email or password is incorrect");
     }
+    if (user.role === "student" && user.studentId) await this.assertStudentDueFeesLogin(user.tenantId, user.studentId);
     if (user.role !== "platform") await this.assertActiveSubscription(user.tenantId);
     const session = await this.openSession(this.db, user.id);
     const { passwordHash: _password, ...safe } = user;
@@ -180,9 +182,32 @@ export class AuthService {
         user = { ...user, ...patch };
       }
     }
+    if (person.studentId) await this.assertStudentDueFeesLogin(person.tenantId, person.studentId);
     await this.assertActiveSubscription(person.tenantId);
     const session = await this.openSession(this.db, user.id);
     return { user, token: session.token, expiresAt: session.expiresAt };
+  }
+
+  private async assertStudentDueFeesLogin(tenantId: string, studentId: string) {
+    const [settings] = await this.db
+      .select({ dueFeesLogin: hrSettings.dueFeesLogin })
+      .from(hrSettings)
+      .where(eq(hrSettings.tenantId, tenantId))
+      .limit(1);
+    if (settings?.dueFeesLogin !== false) return;
+    const [due] = await this.db
+      .select({ id: feeInvoices.id })
+      .from(feeInvoices)
+      .where(
+        and(
+          eq(feeInvoices.tenantId, tenantId),
+          eq(feeInvoices.studentId, studentId),
+          inArray(feeInvoices.status, ["unpaid", "partial"]),
+          isNull(feeInvoices.cancelledAt),
+        ),
+      )
+      .limit(1);
+    if (due) throw new ForbiddenException("Login is blocked because fees are due. Contact the school office.");
   }
 
   private async assertActiveSubscription(tenantId: string) {
