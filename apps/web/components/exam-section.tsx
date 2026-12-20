@@ -12,7 +12,7 @@ export function ExamSection({
   title: string;
   error?: string;
   parent?: { label: string; href: string };
-  children: ReactNode;
+  children?: ReactNode;
 }) {
   return (
     <section className="vb-page sec-page lb-page bc-page tr-page xm-section">
